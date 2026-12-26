@@ -315,6 +315,59 @@ test('/stats: числа и имена видит только админ, бе�
   assert.deepEqual(menus.map((c) => c.scope), [{ type: 'chat', chat_id: ADMIN }], 'команды админа видит в меню только он');
 });
 
+test('второго Диму или Дмитрия просят добавить букву фамилии', async () => {
+  const ask = /Добавь к имени первую букву фамилии/;
+  for (const [first, second] of [['Дима', 'Дмитрий'], ['Дмитрий', 'дима'], ['Dmitry', 'Дима'], ['Дима', 'Дима'], ['Дмитрий Петров', 'Dima'], ['Митя', 'Димон'], ['Дмитро', 'Дима 2']]) {
+    const s = setup();
+    await s.join(1, first);
+    await s.say(2, 'ёлка');
+    await s.say(2, second);
+    assert.match(s.last(2).text, ask, `${first} + ${second}`);
+    await s.say(2, `${second} К.`);
+    assert.match(s.last(2).text, /Шаг 1 из 2/, `${first} + ${second} К.`);
+  }
+});
+
+test('Дима из профиля: имя без фамилии уточняем, с фамилией принимаем', async () => {
+  const s = setup();
+  await s.join(1, 'Дима');
+  s.profiles[2] = { first_name: 'Dmitry' };
+  await s.say(2, 'ёлка');
+  assert.match(s.last(2).text, /Пароль верный[^]*Дима или Дмитрий в игре уже есть/);
+  await s.say(2, 'Дмитрий К.');
+  assert.match(s.last(2).text, /Шаг 1 из 2/);
+
+  s.profiles[3] = { first_name: 'Дмитрий', last_name: 'Волков' };
+  await s.say(3, 'ёлка');
+  assert.match(s.last(3).text, /«Дмитрий Волков»/);
+
+  await s.say(4, 'ёлка');
+  for (const same of ['Дима К', 'Дима В.']) {
+    await s.say(4, same);
+    assert.match(s.last(4).text, /Дима на ту же букву уже есть/, same);
+  }
+  await s.say(4, 'Дима Козлов');
+  assert.match(s.last(4).text, /Шаг 1 из 2/);
+
+  await s.say(5, 'ёлка');
+  await s.say(5, 'Дмитрий Козлов'); // полный тёзка: выручает прозвище
+  assert.match(s.last(5).text, /Дима на ту же букву уже есть/);
+  await s.say(5, 'Дмитрий Козлов Рыжий');
+  assert.match(s.last(5).text, /Шаг 1 из 2/);
+});
+
+test('правило про Диму не трогает его самого и другие имена', async () => {
+  const s = setup();
+  await s.join(1, 'Дима');
+  await s.press(1, 'name');
+  await s.say(1, 'Дмитрий');
+  assert.equal(s.state.players[0].name, 'Дмитрий');
+  for (const [i, name] of ['Саша', 'Александр', 'Дина', 'Димитра', 'Митяй', 'Вадим', 'Диана'].entries()) {
+    await s.join(10 + i, name);
+    assert.equal(s.state.players.at(-1).name, name);
+  }
+});
+
 test('без пожелания в игру не попасть', async () => {
   const s = setup();
   await s.admin();

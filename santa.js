@@ -43,6 +43,15 @@ export function people(n) {
 }
 
 const normalize = (s) => s.trim().toLowerCase();
+const DIMA = /^(д[иі]м(а|ка|он|ас|очка)|дм[иі]тр(ий|ии|ік|ик|о)|митя|d[iy]m(a|ka|on)|dm[iy]tr(y|i|iy|yi|yy|ii|ij|o)|mitya)$/;
+
+// Дима и Дмитрий — одно имя. Возвращает остальные слова («к» для «Дима К.») или null, если это не Дима.
+function dimaSurname(name) {
+  const words = name.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const i = words.findIndex((word) => DIMA.test(word));
+  return i < 0 ? null : words.toSpliced(i, 1).join(' ');
+}
+
 const clean = (s) => s.replace(/[\p{Cc}\s]+/gu, ' ').trim();
 const ADMIN_COMMANDS = [
   { command: 'start', description: '🎄 Моя игра' },
@@ -344,6 +353,8 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     const options = isTaken(id, full) ? [] : [full, first];
     const name = options.find((n) => /[\p{L}\p{N}]/u.test(n) && !nameProblem(id, n));
     if (!name) {
+      const dima = dimaProblem(id, full);
+      if (dima) return askName(id, `${hello}✍️ ${dima}`);
       const taken = full && isTaken(id, full) ? `Имя «${full}» из твоего профиля уже занято.\n\n` : '';
       return askName(id, `${hello}${taken}✍️ Как тебя зовут? Напиши так, чтобы Санта точно тебя узнал:`);
     }
@@ -351,9 +362,25 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     return askWish(id, `${hello}✍️ Записываю тебя как «${name}», имя взял из твоего профиля.\n\n`);
   }
 
-  function isTaken(id, name) {
+  function otherNames(id) {
     const all = [...state.players.map((p) => [p.id, p.name]), ...Object.entries(state.drafts)];
-    return all.some(([other, n]) => Number(other) !== id && normalize(n) === normalize(name));
+    return all.filter(([other]) => Number(other) !== id).map(([, name]) => name);
+  }
+
+  const isTaken = (id, name) => otherNames(id).some((other) => normalize(other) === normalize(name));
+
+  // Второго Диму или Дмитрия просим добавить первую букву фамилии, чтобы их не перепутали.
+  function dimaProblem(id, name) {
+    const surname = dimaSurname(name);
+    if (surname === null) return null;
+    const others = otherNames(id).map(dimaSurname).filter((other) => other !== null);
+    if (!others.length) return null;
+    if (!/\p{L}/u.test(surname)) {
+      return 'Дима или Дмитрий в игре уже есть. Добавь к имени первую букву фамилии, чтобы вас не перепутали. Например: Дима К.';
+    }
+    // Если Дима на ту же букву уже есть, одной буквы мало: просим фамилию целиком.
+    const unclear = (other) => other === surname || (surname.length === 1 && other.startsWith(surname));
+    return others.some(unclear) ? 'Дима на ту же букву уже есть. Напиши фамилию целиком или добавь прозвище:' : null;
   }
 
   function nameProblem(id, name) {
@@ -362,6 +389,8 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       return 'Пароль уже принят 👍 Теперь напиши своё имя:';
     }
     if (!name || name.length > MAX_NAME) return `Имя должно быть не длиннее ${MAX_NAME} символов. Попробуй ещё раз:`;
+    const dima = dimaProblem(id, name);
+    if (dima) return dima;
     if (isTaken(id, name)) return `Имя «${name}» уже занято. Добавь фамилию или прозвище, чтобы вас не перепутали:`;
     return null;
   }
