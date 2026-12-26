@@ -32,7 +32,7 @@ function telegram() {
     }
     if (method === 'setMyCommands') return true;
     if (blocked.has(p.chat_id)) fail(403, 'blocked');
-    if (method === 'deleteMessage') return true;
+    if (['deleteMessage', 'sendChatAction'].includes(method)) return true;
     if (!p.text?.trim() || p.text.length > 4096) fail(400, `text length ${p.text?.length}`);
     for (const e of p.entities ?? []) if (e.length < 1 || e.offset + e.length > p.text.length) fail(400, 'entity');
     const buttons = p.reply_markup?.inline_keyboard.flat() ?? [];

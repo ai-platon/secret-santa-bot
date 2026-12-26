@@ -42,7 +42,7 @@ export function people(n) {
   return `${n} ${few ? 'человека' : 'человек'}`;
 }
 
-const normalize = (s) => s.trim().toLowerCase();
+const normalize = (s) => s.normalize('NFC').trim().toLowerCase();
 const DIMA = /^(д[иі]м(а|ка|он|ас|очка)|дм[иі]тр(ий|ии|ік|ик|о)|митя|d[iy]m(a|ka|on)|dm[iy]tr(y|i|iy|yi|yy|ii|ij|o)|mitya)$/;
 
 // Дима и Дмитрий — одно имя. Возвращает остальные слова («к» для «Дима К.») или null, если это не Дима.
@@ -77,6 +77,7 @@ const keyboard = (...rows) => ({ reply_markup: { inline_keyboard: rows } });
 
 export function createSanta({ config, state, api, save, now = Date.now }) {
   const attempts = new Map();
+  const greeted = new Map(); // { id: номер сообщения «Пароль верный» } — написанное раньше него не ответ на вопрос
 
   const player = (id) => state.players.find((p) => p.id === id);
   const budget = config.budget ? `💰 Бюджет подарка: ${config.budget}` : '';
@@ -383,9 +384,14 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     return others.some(unclear) ? 'Дима на ту же букву уже есть. Напиши фамилию целиком или добавь прозвище:' : null;
   }
 
+  // Человек не увидел ответа и ввёл пароль ещё раз: это не имя и не пожелание.
+  function isPasswordAgain(id, text) {
+    const typed = normalize(text);
+    return typed === normalize(config.gamePassword) || (isAdmin(id) && typed === normalize(config.adminPassword));
+  }
+
   function nameProblem(id, name) {
-    const typed = normalize(name);
-    if (typed === normalize(config.gamePassword) || (isAdmin(id) && typed === normalize(config.adminPassword))) {
+    if (isPasswordAgain(id, name)) {
       return 'Пароль уже принят 👍 Теперь напиши своё имя:';
     }
     if (!name || name.length > MAX_NAME) return `Имя должно быть не длиннее ${MAX_NAME} символов. Попробуй ещё раз:`;
@@ -411,6 +417,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   }
 
   async function onWish(id, raw) {
+    if (isPasswordAgain(id, raw)) return askWish(id, '🔓 Пароль уже принят 👍\n\n');
     const link = onlyLink(raw);
     const wish = link ? '' : clean(raw);
     if (!link && !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(wish)) return send(id, 'Напиши хотя бы пару слов, чтобы Санте было проще 🙏');
@@ -448,15 +455,18 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   async function onPassword(id, text, from) {
     const minutes = lockedMinutes(id);
     if (minutes) return send(id, `Слишком много попыток. Попробуй через ${minutes} мин.`);
+    api('sendChatAction', { chat_id: id, action: 'typing' }).catch(() => {}); // «печатает…», пока проверяем
     const match = checkPassword(id, text, config.gamePassword, config.adminPassword);
     if (match === undefined) return send(id, '🙅 Неверный пароль. Попробуй ещё раз:');
-    if (match === config.adminPassword) return becomeAdmin(id, from);
-    return signUp(id, from, '🔓 Пароль верный!\n\n');
+    const reply = await (match === config.adminPassword ? becomeAdmin(id, from) : signUp(id, from, '🔓 Пароль верный!\n\n'));
+    if (reply?.message_id) greeted.set(id, reply.message_id);
   }
 
-  async function onMessage({ chat, from, text }) {
+  async function onMessage({ chat, from, text, message_id: messageId }) {
     if (chat.type !== 'private') return;
     const id = chat.id;
+    // Запретить писать в Telegram нельзя, поэтому пропускаем то, что отправили, пока проверялся пароль.
+    if (messageId < greeted.get(id) && !text?.trim().startsWith('/')) return;
     if (!text) return send(id, 'Я понимаю только текст 🙂');
 
     const [, command, arg] = text.trim().match(/^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/) ?? [];

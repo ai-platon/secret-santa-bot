@@ -49,7 +49,7 @@ function setup({ budget } = {}) {
     await say(ADMIN, wish || 'сюрприз');
     await press(ADMIN, 'keep');
   };
-  return { admin, profiles, state, calls, blocked, clock, opts, say, press, inbox, last, screen, alert, join, joinAll };
+  return { handle, admin, profiles, state, calls, blocked, clock, opts, say, press, inbox, last, screen, alert, join, joinAll };
 }
 
 const hasButton = (msg, data) => msg.reply_markup?.inline_keyboard.flat().some((b) => b.callback_data === data) ?? false;
@@ -168,6 +168,32 @@ test('неверный пароль не пускает, после пяти о�
   s.clock.t += 11 * 60 * 1000;
   await s.say(1, 'Ёлка');
   assert.match(s.last(1).text, /Как тебя зовут/);
+});
+
+test('пароль: регистр не важен, повторный ввод не становится пожеланием', async () => {
+  for (const typed of ['ёлка', 'Ёлка', 'ЁЛКА', ' Ёлка '.normalize('NFD')]) {
+    const s = setup();
+    s.profiles[1] = { first_name: 'Аня' };
+    await s.say(1, typed);
+    assert.match(s.last(1).text, /Пароль верный[^]*Шаг 1 из 2/, typed);
+    await s.say(1, typed);
+    assert.match(s.last(1).text, /Пароль уже принят[^]*Шаг 1 из 2/);
+    assert.equal(s.state.players.length, 0);
+    await s.say(1, 'книга');
+    assert.equal(s.state.players[0].wish, 'книга');
+  }
+});
+
+test('написанное, пока проверялся пароль, не становится пожеланием', async () => {
+  const s = setup();
+  s.profiles[1] = { first_name: 'Аня' };
+  const at = (message_id, text) => s.handle({ message: { message_id, chat: { id: 1, type: 'private' }, from: { id: 1, first_name: 'Аня' }, text } });
+  await at(-2, 'Ёлка');
+  await at(-1, 'ау, ты тут?');
+  assert.equal(s.state.players.length, 0);
+  assert.equal(s.inbox(1).length, 1);
+  await at(1000, 'книга');
+  assert.equal(s.state.players[0].wish, 'книга');
 });
 
 test('имена: проверки, изменение, занятость даже до пожелания', async () => {

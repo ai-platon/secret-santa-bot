@@ -33,15 +33,28 @@ function readConfig() {
 
 const config = readConfig();
 
-async function api(method, params = {}, timeoutMs = 20_000) {
+async function request(method, params, timeoutMs) {
+  const res = await fetch(`${API_URL}/bot${config.token}/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(params),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return res.json();
+}
+
+// Связь с Telegram иногда рвётся. Повторяем запрос, иначе человек не увидит ответа на своё сообщение.
+async function api(method, params = {}, timeoutMs = 10_000) {
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${API_URL}/bot${config.token}/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(params),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const body = await res.json();
+    let body;
+    try {
+      body = await request(method, params, timeoutMs);
+    } catch (e) {
+      // getUpdates повторяет главный цикл, а «печатает…» не стоит ожидания.
+      if (attempt >= 3 || method === 'getUpdates' || method === 'sendChatAction') throw e;
+      await sleep(attempt * 500);
+      continue;
+    }
     if (body.ok) return body.result;
     // Telegram просит притормозить: ждём, сколько сказал, и повторяем.
     if (body.error_code === 429 && attempt < 4) {

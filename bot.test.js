@@ -201,6 +201,19 @@ describe('процесс бота', { concurrency: true }, () => {
     assert.match(w.output, /Связь восстановлена/);
   });
 
+  test('связь оборвалась на ответе про пароль: бот отправляет его ещё раз', async (t) => {
+    const w = await world(t);
+    let drops = 2;
+    w.intercept = (method, p, res) => {
+      if (method !== 'sendMessage' || drops-- <= 0) return undefined;
+      res.destroy();
+      return 'handled';
+    };
+    w.start();
+    w.say(1, 'ёлка');
+    await w.until('ответ на пароль', () => w.to(1, /Пароль верный/).length === 1);
+  });
+
   test('ошибка на одном сообщении не мешает остальным', async (t) => {
     const w = await world(t);
     w.intercept = (method, p) => (method === 'sendMessage' && p.chat_id === 1 ? { error_code: 403, description: 'blocked' } : undefined);
