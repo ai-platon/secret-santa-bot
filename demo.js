@@ -13,6 +13,7 @@ export const demoState = () => ({ ...emptyState(), players: structuredClone(demo
 // Поэтому сыграть за настоящего человека нельзя.
 export function createRoles({ state, api, createGame }) {
   const acting = new Map(); // чат админа → за кого он сейчас играет
+  const menuShown = new Set(); // кому уже показали меню ролей
   let newcomers = 0;
 
   const isAdmin = (chat) => state.admins.includes(chat);
@@ -37,6 +38,7 @@ export function createRoles({ state, api, createGame }) {
     game({ message: { chat: { id, type: 'private' }, from: { id, first_name: `Новичок ${-id - 100}` }, text } });
 
   const sendMenu = (chat) => {
+    menuShown.add(chat);
     const role = (id, text) => [{ text, callback_data: `role:${id}` }];
     return api('sendMessage', {
       chat_id: chat,
@@ -45,7 +47,7 @@ export function createRoles({ state, api, createGame }) {
         inline_keyboard: [
           role('me', '👑 За себя (админ)'),
           ...roles().map((id) => role(id, `👤 ${nameOf(id)}`)),
-          role('new', '➕ За нового участника'),
+          role('new', '🆕 За нового участника'),
           role('reset', '🔄 Начать пробу заново'),
         ],
       },
@@ -55,6 +57,7 @@ export function createRoles({ state, api, createGame }) {
   async function choose(chat, role) {
     if (role === 'reset') {
       acting.clear();
+      menuShown.clear();
       newcomers = 0;
       Object.assign(state, demoState());
       return say(chat, '/start');
@@ -69,14 +72,17 @@ export function createRoles({ state, api, createGame }) {
     return say(id, '/start');
   }
 
+  // Как только админ записался, один раз сами показываем меню: про /admin легко не догадаться.
+  async function playAsSelf(chat, update) {
+    await game(update);
+    const signedUp = state.players.some((p) => p.id === chat) && !state.awaiting[chat];
+    if (isAdmin(chat) && signedUp && !menuShown.has(chat)) await sendMenu(chat);
+  }
+
   return async function handleUpdate(update) {
     const { message, callback_query: query } = update;
     const chat = query ? query.from.id : message?.chat.id;
-    if (!isAdmin(chat)) {
-      await game(update);
-      // Участник только что стал админом: сразу показываем, что можно менять роль.
-      return isAdmin(chat) && state.players.some((p) => p.id === chat) ? sendMenu(chat) : undefined;
-    }
+    if (!isAdmin(chat)) return playAsSelf(chat, update);
 
     if (message && /^\/admin(@\w+)?$/.test(message.text?.trim() ?? '')) {
       acting.delete(chat);
@@ -90,7 +96,7 @@ export function createRoles({ state, api, createGame }) {
     }
 
     const id = acting.get(chat);
-    if (!id) return game(update);
+    if (!id) return playAsSelf(chat, update);
     if (message) return say(id, message.text);
     return game({ callback_query: { ...query, from: { id }, message: query.message && { ...query.message, chat: { id } } } });
   };

@@ -35,7 +35,7 @@ test('админ проходит запись за нового участни�
   await signUp(s);
   await s.say('/admin');
   assert.match(s.last().text, /За кого играть/);
-  assert.deepEqual(s.labels(s.last()), ['👑 За себя (админ)', '👤 Снегурочка (тест)', '👤 Олень Рудольф (тест)', '👤 Снеговик (тест)', '➕ За нового участника', '🔄 Начать пробу заново']);
+  assert.deepEqual(s.labels(s.last()), ['👑 За себя (админ)', '👤 Снегурочка (тест)', '👤 Олень Рудольф (тест)', '👤 Снеговик (тест)', '🆕 За нового участника', '🔄 Начать пробу заново']);
 
   await s.tap('За нового участника');
   assert.match(s.last().text, /Введи пароль/);
@@ -86,6 +86,19 @@ test('роли доступны только админу, и сыграть з�
   assert.ok(!s.inbox(ME).some((m) => m.text.includes('секрет-гостя')));
 });
 
+test('меню ролей само появляется после записи админа, один раз', async () => {
+  const s = setup();
+  const menus = () => s.inbox(ME).filter((m) => m.text.includes('За кого играть')).length;
+  await s.say('босс');
+  await s.say('чай');
+  assert.equal(menus(), 0, 'во время записи меню не мешает');
+  await s.tap('Пропустить');
+  assert.equal(menus(), 1);
+  await s.press('wish');
+  await s.say('кофе');
+  assert.equal(menus(), 1);
+});
+
 test('участник, ставший админом, сразу видит меню ролей', async () => {
   const s = setup();
   for (const text of ['ёлка', 'чай', 'https://a.ru/me', '/admin босс']) await s.say(text);
@@ -101,5 +114,6 @@ test('пробу можно начать заново', async () => {
   assert.match(s.last().text, /Введи пароль/);
   assert.deepEqual(s.state, demoState());
   await signUp(s);
-  assert.match(s.last().text, /В игре: 4/);
+  assert.match(s.last().text, /За кого играть/);
+  assert.equal(s.state.players.length, 4);
 });

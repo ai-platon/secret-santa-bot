@@ -116,7 +116,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     const rows = [];
     if (n >= MIN_PLAYERS) rows.push(button(`🎲 Рассортировать (${n})`, 'sort'));
     if (!player(adminId) && !state.awaiting[adminId]) rows.push(button('🙋 Записать себя', 'join'));
-    if (n) rows.push(button('➖ Убрать участника', 'kicklist'));
+    if (n) rows.push(button('🚫 Убрать участника', 'kicklist'));
     const hint =
       n >= MIN_PLAYERS
         ? 'Когда все запишутся, жми «Рассортировать».'
