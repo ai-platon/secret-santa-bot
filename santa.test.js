@@ -229,6 +229,17 @@ test('имя подставляется из профиля и меняется 
   assert.equal(s.state.players[0].name, 'Анюта');
 });
 
+test('«Записываю тебя как …» выделено жирным у участника и у админа', async () => {
+  for (const [id, password] of [[1, 'ёлка'], [ADMIN, 'босс']]) {
+    const s = setup();
+    s.profiles[id] = { first_name: '🎄 Аня <b>&' };
+    await s.say(id, password);
+    const { text, entities, reply_markup } = s.last(id);
+    assert.deepEqual(entities.map((e) => [e.type, text.slice(e.offset, e.offset + e.length)]), [['bold', 'Записываю тебя как «🎄 Аня <b>&»']]);
+    assert.ok(reply_markup);
+  }
+});
+
 test('если имя из профиля не подходит, бот спрашивает своё', async () => {
   const s = setup();
   const named = async (id, first_name, last_name) => {

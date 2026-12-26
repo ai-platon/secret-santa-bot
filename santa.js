@@ -201,13 +201,16 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   };
 
   // Запись идёт в два шага: пожелание и (по желанию) ссылка. Поздравляем только в конце.
-  const askWish = (id, headline = '') => {
+  const askWish = (id, headline = '', bold = '') => {
     setAwaiting(id, 'wish');
     if (player(id)) return send(id, `${headline}💭 Напиши новое пожелание:${budget && `\n\n${budget}`}`, keyboard(button('Оставить как было', 'keep')));
     return send(
       id,
       `${headline}💭 Шаг 1 из 2. Что тебе подарить?\n\nНапиши пару слов: что тебя порадует, а что лучше не дарить 🙂 Это увидит только твой Санта.${budget && `\n\n${budget}`}`,
-      keyboard(button('✏️ Изменить имя', 'name')),
+      {
+        ...keyboard(button('✏️ Изменить имя', 'name')),
+        ...(bold && { entities: [{ type: 'bold', offset: headline.indexOf(bold), length: bold.length }] }),
+      },
     );
   };
 
@@ -360,7 +363,8 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       return askName(id, `${hello}${taken}✍️ Как тебя зовут? Напиши так, чтобы Санта точно тебя узнал:`);
     }
     state.drafts[id] = name;
-    return askWish(id, `${hello}✍️ Записываю тебя как «${name}», имя взял из твоего профиля.\n\n`);
+    const bold = `Записываю тебя как «${name}»`;
+    return askWish(id, `${hello}✍️ ${bold}, имя взял из твоего профиля.\n\n`, bold);
   }
 
   function otherNames(id) {
