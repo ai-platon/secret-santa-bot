@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,10 +39,10 @@ async function world(t) {
   });
   server.listen(0);
   await once(server, 'listening');
-  w.start = () => {
-    const bot = spawn(process.execPath, ['bot.js'], {
+  w.start = (args = [], env = {}) => {
+    const bot = spawn(process.execPath, ['bot.js', ...args], {
       cwd: import.meta.dirname,
-      env: { PATH: process.env.PATH, DATA_DIR: dir, TELEGRAM_API_URL: `http://127.0.0.1:${server.address().port}`, BOT_TOKEN: TOKEN, GAME_PASSWORD: 'Ёлка', ADMIN_PASSWORD: 'босс' },
+      env: { PATH: process.env.PATH, DATA_DIR: dir, TELEGRAM_API_URL: `http://127.0.0.1:${server.address().port}`, BOT_TOKEN: TOKEN, GAME_PASSWORD: 'Ёлка', ADMIN_PASSWORD: 'босс', ...env },
     });
     for (const s of [bot.stdout, bot.stderr]) s.on('data', (d) => (w.output += d));
     w.bots.push(bot);
@@ -135,6 +135,21 @@ describe('процесс бота', { concurrency: true }, () => {
       return receiver;
     });
     assert.equal(new Set(receivers).size, 4);
+  });
+
+  test('проба: админ меняет роль, бюджет показывается, на диск ничего не пишется', async (t) => {
+    const w = await world(t);
+    w.start(['--demo'], { BUDGET: ' 70–80 PLN ' });
+    w.say(9, 'босс');
+    await w.until('бюджет', () => w.to(9, /Шаг 1 из 2[^]*Бюджет подарка: 70–80 PLN$/).length === 1);
+    w.say(9, 'чай');
+    w.press(9, 'keep');
+    w.press(9, 'go:4');
+    w.say(9, '/admin');
+    w.press(9, 'role:-2');
+    await w.until('результат Рудольфа', () => w.to(9, /Хо-хо-хо, Олень Рудольф[^]*Жеребьёвка прошла/).length === 1);
+    assert.ok(w.sent.every((m) => m.chat_id === 9));
+    assert.deepEqual(readdirSync(w.dir), []);
   });
 
   test('сервер падает посреди рассылки: пары не меняются, сообщения получают все', async (t) => {

@@ -10,8 +10,8 @@ import { createStore } from './store.js';
 const ADMIN = 100;
 const TRIO = [[1, 'Аня'], [2, 'Боря'], [3, 'Вера']];
 
-function setup() {
-  const config = { gamePassword: 'Ёлка', adminPassword: 'босс' };
+function setup({ budget } = {}) {
+  const config = { gamePassword: 'Ёлка', adminPassword: 'босс', budget };
   const state = emptyState();
   const calls = [];
   const blocked = new Set();
@@ -264,6 +264,23 @@ test('админ увидит панель, даже если на втором 
   await s.press(ADMIN, 'link');
   await s.say(ADMIN, 'https://a.ru/x');
   assert.match(s.last(ADMIN).text, /Ссылку сохранил/, 'второй раз панель сама не приходит');
+});
+
+test('бюджет виден при записи, в карточке и в результате, а без настройки не упоминается', async () => {
+  for (const budget of ['70–80 PLN', undefined]) {
+    const s = setup({ budget });
+    await s.say(ADMIN, 'босс');
+    await s.say(ADMIN, 'Админ');
+    const askedWish = s.last(ADMIN).text;
+    await s.say(ADMIN, 'чай');
+    for (const [id, name] of TRIO) await s.join(id, name, `подарок-${id}`);
+    const card = s.last(1).text;
+    await s.press(ADMIN, 'go:4');
+    const [result] = results(s, 1);
+    for (const text of [askedWish, card, result.text]) assert.equal(text.includes('Бюджет подарка: 70–80 PLN'), Boolean(budget));
+    assert.ok(!s.calls.some((c) => c.text?.includes('undefined')));
+    assert.equal(spoilers(result).length, 2);
+  }
 });
 
 test('без пожелания в игру не попасть', async () => {

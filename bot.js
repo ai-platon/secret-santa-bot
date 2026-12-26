@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { createRoles, demoPlayers, demoState } from './demo.js';
 import { createSanta, emptyState } from './santa.js';
 import { createStore } from './store.js';
 
@@ -26,6 +27,7 @@ function readConfig() {
     token: BOT_TOKEN.trim(),
     gamePassword: GAME_PASSWORD,
     adminPassword: ADMIN_PASSWORD,
+    budget: (process.env.BUDGET ?? '').trim(), // необязательно
   };
 }
 
@@ -61,17 +63,12 @@ function loadState() {
   }
 }
 
-// Пробный режим (npm run demo): трое выдуманных игроков, всё только в памяти.
+// Пробный режим (npm run demo): трое выдуманных игроков, всё только в памяти, /admin меняет роль.
 // Файл настоящей игры не читается и не меняется.
 const DEMO = process.argv.includes('--demo');
-const demoPlayers = [
-  { id: -1, name: 'Снегурочка (тест)', wish: 'Тёплые варежки', link: 'https://example.com/wishlist' },
-  { id: -2, name: 'Олень Рудольф (тест)', wish: 'Морковка и чай', link: null },
-  { id: -3, name: 'Снеговик (тест)', wish: '', link: 'https://example.com/snowman' },
-];
 const isDemoPlayer = (id) => demoPlayers.some((p) => p.id === id);
 
-const state = DEMO ? { ...emptyState(), players: structuredClone(demoPlayers) } : loadState();
+const state = DEMO ? demoState() : loadState();
 const save = DEMO ? () => {} : () => store.save(state);
 
 // TEST_PLAYERS=1 добавляет тех же троих в настоящую игру, чтобы проверить жеребьёвку вживую.
@@ -92,13 +89,16 @@ if (!DEMO) {
 }
 
 // Выдуманным игрокам писать некуда, поэтому их сообщения просто пропускаем.
-const gameApi = async (method, params) => (isDemoPlayer(params.chat_id) ? {} : api(method, params));
+const skipDemoPlayers = async (method, params) => (isDemoPlayer(params.chat_id) ? {} : api(method, params));
 
-const handleUpdate = createSanta({ config, state, api: gameApi, save });
+const createGame = (gameApi) => createSanta({ config, state, api: gameApi, save });
+const handleUpdate = DEMO ? createRoles({ state, api, createGame }) : createGame(skipDemoPlayers);
 
 try {
   const me = await api('getMe');
-  await api('setMyCommands', { commands: [{ command: 'start', description: '🎄 Моя игра' }] });
+  const commands = [{ command: 'start', description: '🎄 Моя игра' }];
+  if (DEMO) commands.push({ command: 'admin', description: '🧪 Сменить роль' });
+  await api('setMyCommands', { commands });
   if (DEMO) console.log('🧪 ПРОБНЫЙ РЕЖИМ: игроки выдуманные, ничего не сохраняется.');
   console.log(`Бот запущен: https://t.me/${me.username}\nОстановить: Ctrl+C`);
   // Только числа: имена, пары и пожелания в журнал не попадают.

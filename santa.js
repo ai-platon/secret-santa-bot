@@ -64,6 +64,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   const attempts = new Map();
 
   const player = (id) => state.players.find((p) => p.id === id);
+  const budget = config.budget ? `💰 Бюджет подарка: ${config.budget}` : '';
   const isAdmin = (id) => state.admins.includes(id);
   const send = (id, text, extra = {}) => 
     // Превью выключено: иначе картинка вишлиста выдала бы имя, спрятанное под спойлер.
@@ -164,7 +165,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   async function sendCard(p, headline) {
     await send(
       p.id,
-      `${headline}\n\n🎄 Имя: ${p.name}\n💭 Пожелание: ${p.wish || 'смотри вишлист'}\n🔗 Вишлист: ${p.link || 'нет ссылки'}\n\nВсего в игре: ${people(state.players.length)}. Когда начнётся жеребьёвка, я напишу, кому ты даришь подарок 🤫`,
+      `${headline}\n\n🎄 Имя: ${p.name}\n💭 Пожелание: ${p.wish || 'смотри вишлист'}\n🔗 Вишлист: ${p.link || 'нет ссылки'}${budget && `\n${budget}`}\n\nВсего в игре: ${people(state.players.length)}. Когда начнётся жеребьёвка, я напишу, кому ты даришь подарок 🤫`,
       keyboard(
         button('✏️ Изменить имя', 'name'),
         button('💭 Изменить пожелание', 'wish'),
@@ -186,10 +187,10 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   // Запись идёт в два шага: пожелание и (по желанию) ссылка. Поздравляем только в конце.
   const askWish = (id, headline = '') => {
     setAwaiting(id, 'wish');
-    if (player(id)) return send(id, `${headline}💭 Напиши новое пожелание одним сообщением:`, keyboard(button('Оставить как было', 'keep')));
+    if (player(id)) return send(id, `${headline}💭 Напиши новое пожелание одним сообщением:${budget && `\n\n${budget}`}`, keyboard(button('Оставить как было', 'keep')));
     return send(
       id,
-      `${headline}💭 Шаг 1 из 2. Что тебе подарить?\n\nНапиши одним сообщением: что любишь, что собираешь, чего точно не надо. Это увидит только твой Санта.`,
+      `${headline}💭 Шаг 1 из 2. Что тебе подарить?\n\nНапиши одним сообщением: что любишь, что собираешь, чего точно не надо. Это увидит только твой Санта.${budget && `\n\n${budget}`}`,
       keyboard(button('✏️ Изменить имя', 'name')),
     );
   };
@@ -244,6 +245,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
         text += '\n💡 На WishDeck подарок можно тайно забронировать: другие увидят, что он занят, а получатель не узнает, кто его выбрал.';
       }
     }
+    if (budget) text += `\n\n${budget}`;
     text += '\n\nНажми на скрытый текст, чтобы его увидеть. И никому ни слова 🤫';
 
     try {
