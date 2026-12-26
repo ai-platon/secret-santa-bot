@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { test } from 'node:test';
 import { createSanta, emptyState, makeDraw, people } from './santa.js';
-import { findLink, onlyLink } from './links.js';
+import { findLink, isWishDeck, onlyLink } from './links.js';
 import { createStore } from './store.js';
 
 const ADMIN = 100;
 const TRIO = [[1, 'Аня'], [2, 'Боря'], [3, 'Вера']];
 
-function setup() {
-  const config = { gamePassword: 'Ёлка', adminPassword: 'босс' };
+function setup({ budget } = {}) {
+  const config = { gamePassword: 'Ёлка', adminPassword: 'босс', budget };
   const state = emptyState();
   const calls = [];
   const blocked = new Set();
@@ -38,7 +38,7 @@ function setup() {
     await say(id, 'ёлка');
     await say(id, name);
     await say(id, wish || 'сюрприз');
-    if (state.awaiting[id] === 'link') await press(id, 'keep');
+    if (state.awaiting[id] === 'firstLink') await press(id, 'keep');
   };
   const joinAll = async (list = TRIO) => {
     for (const [id, name, wish] of list) await join(id, name, wish);
@@ -110,7 +110,7 @@ test('админ узнаёт о каждом новичке, старая па�
   await s.admin();
   await s.join(1, 'Аня');
   assert.match(s.last(ADMIN).text, /Новый участник: Аня/);
-  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage').length, 2);
+  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage').length, 1);
 });
 
 test('если состав изменился после вопроса, просим проверить ещё раз', async () => {
@@ -188,11 +188,11 @@ test('имя подставляется из профиля и меняется 
   const s = setup();
   s.profiles[1] = { first_name: 'Аня', last_name: 'Петрова' };
   await s.say(1, 'ёлка');
-  assert.match(s.last(1).text, /из твоего профиля: Аня Петрова[^]*Что тебе подарить/);
+  assert.match(s.last(1).text, /«Аня Петрова», имя взял из твоего профиля[^]*Что тебе подарить/);
   await s.press(1, 'name');
   assert.ok(hasButton(s.last(1), 'keep'));
   await s.press(1, 'keep');
-  assert.match(s.last(1).text, /Хорошо, Аня Петрова/);
+  assert.match(s.last(1).text, /оставляем «Аня Петрова»/);
   await s.press(1, 'name');
   await s.say(1, 'Анюта');
   await s.say(1, 'книга');
@@ -234,6 +234,87 @@ test('админу имя тоже подставляется', async () => {
   assert.equal(s.state.drafts[ADMIN], 'Главный');
 });
 
+test('порядок сообщений при записи: два шага и поздравление один раз в конце', async () => {
+  const dialog = async (id, password) => {
+    const s = setup();
+    s.profiles[id] = { first_name: 'Аня' };
+    for (const text of ['/start', password, 'книга', 'https://a.ru/x']) await s.say(id, text);
+    return s.inbox(id).map((m) => m.text);
+  };
+  const matches = (texts, expected) => {
+    assert.equal(texts.length, expected.length, texts.join('\n---\n'));
+    expected.forEach((re, i) => assert.match(texts[i], re));
+  };
+  const steps = [/Введи пароль/, /Шаг 1 из 2/, /Шаг 2 из 2/, /Готово, Аня, ты в игре/];
+  matches(await dialog(1, 'ёлка'), steps);
+  // Админ проходит то же самое и только потом видит панель, без новости о самом себе.
+  const admin = await dialog(ADMIN, 'босс');
+  matches(admin, [...steps, /твоя панель[^]*В игре: 1 человек/]);
+  assert.ok(!admin.some((text) => text.includes('Новый участник')));
+});
+
+test('админ увидит панель, даже если на втором шаге займётся именем', async () => {
+  const s = setup();
+  s.profiles[ADMIN] = { first_name: 'Оля' };
+  await s.say(ADMIN, 'босс');
+  await s.say(ADMIN, 'книга');
+  await s.press(ADMIN, 'name');
+  await s.say(ADMIN, 'Ольга');
+  assert.match(s.last(ADMIN).text, /твоя панель[^]*Ольга/);
+  await s.press(ADMIN, 'link');
+  await s.say(ADMIN, 'https://a.ru/x');
+  assert.match(s.last(ADMIN).text, /Ссылку сохранил/, 'второй раз панель сама не приходит');
+});
+
+test('бюджет виден при записи, в карточке и в результате, а без настройки не упоминается', async () => {
+  for (const budget of ['70–80 PLN', undefined]) {
+    const s = setup({ budget });
+    await s.say(ADMIN, 'босс');
+    await s.say(ADMIN, 'Админ');
+    const askedWish = s.last(ADMIN).text;
+    await s.say(ADMIN, 'чай');
+    for (const [id, name] of TRIO) await s.join(id, name, `подарок-${id}`);
+    const card = s.last(1).text;
+    await s.press(ADMIN, 'go:4');
+    const [result] = results(s, 1);
+    for (const text of [askedWish, card, result.text]) assert.equal(text.includes('Бюджет подарка: 70–80 PLN'), Boolean(budget));
+    assert.ok(!s.calls.some((c) => c.text?.includes('undefined')));
+    assert.equal(spoilers(result).length, 2);
+  }
+});
+
+test('/stats: числа и имена видит только админ, без пожеланий, ссылок и пар', async () => {
+  const s = setup();
+  await s.say(ADMIN, 'босс');
+  await s.say(ADMIN, 'Админ');
+  assert.match((await s.say(ADMIN, '/stats'), s.last(ADMIN).text), /Записались: 0 человек[^]*Ещё записываются: 1[^]*Пока никого/);
+  await s.say(ADMIN, 'секрет-чай');
+  for (const [id, name] of TRIO) await s.join(id, name, `секрет-${id} https://a.ru/${id}`);
+  await s.say(7, 'ёлка'); // вошёл, но ещё не записался
+  await s.say(ADMIN, '/stats');
+  const before = s.last(ADMIN);
+  assert.match(before.text, /Записались: 4 человека[^]*Ещё записываются: 1\n[^]*Жеребьёвки ещё не было/);
+  for (const name of ['Админ', ...TRIO.map(([, n]) => n)]) assert.ok(before.text.includes(name));
+
+  s.blocked.add(1);
+  await s.press(ADMIN, 'go:4');
+  await s.say(ADMIN, '/stats');
+  const after = s.last(ADMIN);
+  assert.match(after.text, /сообщение получили 3 из 4/);
+  assert.ok(!after.text.includes('записываются'));
+  for (const m of [before, after]) assert.doesNotMatch(m.text, /секрет|a\.ru/);
+
+  const count = s.inbox(2).length;
+  await s.say(2, '/stats');
+  assert.equal(s.inbox(2).length, count + 1);
+  assert.doesNotMatch(s.last(2).text, /Статистика/);
+  await s.say(66, '/stats');
+  assert.doesNotMatch(s.last(66).text, /Статистика|Админ/);
+
+  const menus = s.calls.filter((c) => c.method === 'setMyCommands');
+  assert.deepEqual(menus.map((c) => c.scope), [{ type: 'chat', chat_id: ADMIN }], 'команды админа видит в меню только он');
+});
+
 test('без пожелания в игру не попасть', async () => {
   const s = setup();
   await s.admin();
@@ -247,7 +328,10 @@ test('без пожелания в игру не попасть', async () => {
   await s.say(1, 'книга');
   assert.equal(s.state.players.length, 2);
   assert.match(s.last(ADMIN).text, /Новый участник: Аня/);
-  assert.match(s.last(1).text, /ты в игре[^]*Есть вишлист/);
+  assert.match(s.last(1).text, /Шаг 2 из 2/);
+  assert.ok(!s.inbox(1).some((m) => m.text.includes('ты в игре')), 'поздравляем только в конце');
+  await s.press(1, 'keep');
+  assert.match(s.last(1).text, /Готово, Аня, ты в игре/);
 });
 
 test('ссылка на вишлист: добавить, изменить, убрать', async () => {
@@ -298,7 +382,40 @@ test('ссылка доходит до Санты: под спойлером, к
   }
 });
 
+test('кнопка WishDeck есть, пока нет ссылки, и вести дальше она не мешает', async () => {
+  const s = setup();
+  const wishDeck = (m) => m.reply_markup.inline_keyboard.flat().find((b) => b.url)?.url;
+  await s.say(1, 'ёлка');
+  await s.say(1, 'Аня');
+  await s.say(1, 'книга');
+  assert.equal(wishDeck(s.last(1)), 'https://www.wishdeck.com/ru');
+  assert.ok(hasButton(s.last(1), 'keep'));
+  await s.press(1, 'keep');
+  await s.press(1, 'link'); // собрал вишлист и вернулся позже
+  assert.ok(wishDeck(s.last(1)));
+  await s.say(1, 'wishdeck.com/anya');
+  assert.equal(s.state.players[0].link, 'https://wishdeck.com/anya');
+  await s.press(1, 'link');
+  assert.equal(wishDeck(s.last(1)), undefined);
+});
+
+test('подсказка про бронь приходит только к вишлистам WishDeck', async () => {
+  const s = setup();
+  await s.say(ADMIN, 'босс');
+  await s.say(ADMIN, 'Админ');
+  await s.say(ADMIN, 'https://ozon.ru/t/admin');
+  for (const [id, name] of TRIO) await s.join(id, name, `https://www.wishdeck.com/user${id}`);
+  await s.press(ADMIN, 'go:4');
+  for (const id of [ADMIN, 1, 2, 3]) {
+    const [m] = results(s, id);
+    assert.equal(m.text.includes('тайно забронировать'), s.state.draw[id] !== ADMIN);
+    assert.equal(spoilers(m).length, 2, 'имя и ссылка по-прежнему скрыты');
+  }
+});
+
 test('распознавание ссылок', () => {
+  for (const yes of ['https://www.wishdeck.com/anna', 'https://wishdeck.com/']) assert.ok(isWishDeck(yes));
+  for (const no of ['https://wishdeck.com.evil.ru/x', 'https://notwishdeck.com/x', 'https://a.ru/wishdeck.com', '']) assert.ok(!isWishDeck(no), no);
   assert.equal(findLink('https://a.ru/x?y=1#z'), 'https://a.ru/x?y=1#z');
   assert.equal(findLink('вот (https://a.ru/x)'), 'https://a.ru/x');
   assert.equal(findLink('ozon.ru/t/abc'), 'https://ozon.ru/t/abc');

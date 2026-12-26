@@ -30,13 +30,17 @@ function telegram() {
       if (p.text?.length > 200) fail(400, 'alert too long');
       return true;
     }
+    if (method === 'setMyCommands') return true;
     if (blocked.has(p.chat_id)) fail(403, 'blocked');
     if (method === 'deleteMessage') return true;
     if (!p.text?.trim() || p.text.length > 4096) fail(400, `text length ${p.text?.length}`);
     for (const e of p.entities ?? []) if (e.length < 1 || e.offset + e.length > p.text.length) fail(400, 'entity');
     const buttons = p.reply_markup?.inline_keyboard.flat() ?? [];
     if (buttons.length > 100) fail(400, `${buttons.length} buttons`);
-    for (const b of buttons) if (!b.text || Buffer.byteLength(b.callback_data) > 64) fail(400, 'button');
+    for (const b of buttons) {
+      if (!b.text || (!b.url && !b.callback_data) || Buffer.byteLength(b.callback_data ?? '') > 64) fail(400, 'button');
+      if (b.url && URL.parse(b.url)?.protocol !== 'https:') fail(400, 'button url');
+    }
     const message = { ...p, method, message_id: ++messageId };
     if (!chats.has(p.chat_id)) chats.set(p.chat_id, []);
     chats.get(p.chat_id).push(message);
@@ -88,7 +92,7 @@ test('300 случайных игр: правила не нарушаются, �
         state = JSON.parse(JSON.stringify(state)); // перезапуск сервера
         handle = start();
       }
-      const visible = tg.chat(id).slice(-4).flatMap((m) => m.reply_markup?.inline_keyboard.flat() ?? []).map((b) => b.callback_data);
+      const visible = tg.chat(id).slice(-4).flatMap((m) => m.reply_markup?.inline_keyboard.flat() ?? []).flatMap((b) => b.callback_data ?? []);
       const update =
         rnd() < 0.5
           ? { message: { chat: { id, type: 'private' }, from, text: pick([id === ADMIN ? 'босс' : 'Ёлка', 'Ёлка', '/start', own, own, `https://x.com/${own}`, `Имя${step}`, '', '/admin', '/admin Ёлка', '...', '\u0000', 'я'.repeat(600)]) } }
