@@ -1,5 +1,3 @@
-**English** | [Русский](README.ru.md)
-
 # 🎅 Secret Santa Bot
 
 A Telegram bot that runs a Secret Santa for a group of friends. The organizer plays too, so the bot never shows them anyone else's match or wishes.
