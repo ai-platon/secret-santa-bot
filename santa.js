@@ -17,6 +17,7 @@ export const emptyState = () => ({
   admins: [],
   panels: {}, // { [id админа]: id сообщения с панелью }
   awaiting: {}, // { [id]: 'name' | 'wish' | 'link' | 'firstLink' } — чего ждём; firstLink — второй шаг записи
+  step2: {}, // { [id]: [номера сообщений] } — «Шаг 2 из 2» и подсказки к нему, удаляются после записи
   drafts: {}, // { [id]: имя } — назвались, но ещё не написали пожелание, поэтому не в игре
   players: [], // { id, name, wish, link }, заполнено хотя бы одно из wish и link
   draw: null, // { [id дарителя]: id получателя }
@@ -178,6 +179,22 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
 
   // --- экраны участника ---
 
+  // Запоминаем сообщения второго шага, чтобы потом убрать их вместе с ненужными кнопками.
+  async function sendStep2(id, text, extra) {
+    const message = await send(id, text, extra);
+    if (!message?.message_id) return;
+    (state.step2[id] ??= []).push(message.message_id);
+    save();
+  }
+
+  async function clearStep2(id) {
+    const old = state.step2[id];
+    if (!old) return;
+    delete state.step2[id];
+    save();
+    for (const messageId of old) await api('deleteMessage', { chat_id: id, message_id: messageId }).catch(() => {});
+  }
+
   async function sendCard(p, headline) {
     await send(
       p.id,
@@ -188,6 +205,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
         button(p.link ? '🔗 Изменить ссылку' : '🔗 Добавить ссылку на вишлист', 'link'),
       ),
     );
+    await clearStep2(p.id); // только после карточки: если она не дойдёт, вопрос останется на экране
     // Админ, который записался, но панели ещё не видел (даже если вместо второго шага менял имя).
     if (isAdmin(p.id) && !state.panels[p.id]) {
       await sendPanel(p.id, '👑 А это твоя панель, открыть её снова: /admin\nО новых участниках я буду писать. Чужие пары и пожелания не покажу: ты играешь наравне со всеми 🤫');
@@ -219,7 +237,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
 
   const askFirstLink = (id) => {
     setAwaiting(id, 'firstLink');
-    return send(
+    return sendStep2(
       id,
       `👍 Записал!\n\n🔗 Шаг 2 из 2, необязательный. Пришли ссылку на вишлист или на конкретный подарок.${wishDeckHint}`,
       keyboard(wishDeckButton, button('Пропустить', 'keep')),
@@ -448,7 +466,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   async function onLink(id, raw) {
     const link = findLink(raw);
     const first = state.awaiting[id] === 'firstLink';
-    if (!link) return send(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, она начинается с https://', keyboard(button(first ? 'Пропустить' : 'Оставить как было', 'keep')));
+    if (!link) return (first ? sendStep2 : send)(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, она начинается с https://', keyboard(button(first ? 'Пропустить' : 'Оставить как было', 'keep')));
     const p = player(id);
     p.link = link;
     if (first) return finishSignUp(p);
@@ -539,6 +557,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       if (p) {
         state.players = state.players.filter((x) => x !== p);
         setAwaiting(p.id, null);
+        await clearStep2(p.id);
         await send(p.id, 'Организатор убрал тебя из игры. Если это ошибка, напиши ему.').catch(() => {});
       }
       return show(message, panelView(id));
@@ -561,6 +580,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       // Сначала сохраняем: если бот упадёт посреди рассылки, пары не изменятся.
       state.draw = makeDraw(state.players.map((p) => p.id));
       state.awaiting = {};
+      state.step2 = {};
       state.drafts = {};
       save();
       await show(message, { text: '🥁 Трясу шапку с именами и рассылаю письма…' });

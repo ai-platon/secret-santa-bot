@@ -108,9 +108,11 @@ test('меньше четырёх человек сортировать нель
 test('админ узнаёт о каждом новичке, старая панель удаляется', async () => {
   const s = setup();
   await s.admin();
+  const oldPanel = s.state.panels[ADMIN];
   await s.join(1, 'Аня');
   assert.match(s.last(ADMIN).text, /Новый участник: Аня/);
-  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage').length, 1);
+  assert.notEqual(s.state.panels[ADMIN], oldPanel);
+  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage' && c.message_id === oldPanel).length, 1);
 });
 
 test('если состав изменился после вопроса, просим проверить ещё раз', async () => {
@@ -227,6 +229,40 @@ test('имя подставляется из профиля и меняется 
   await s.press(1, 'name');
   await s.press(1, 'keep');
   assert.equal(s.state.players[0].name, 'Анюта');
+});
+
+test('«Шаг 2 из 2» и подсказки к нему исчезают, когда приходит «Готово»', async () => {
+  const finish = {
+    пропустить: (s) => s.press(1, 'keep'),
+    ссылка: (s) => s.say(1, 'https://a.ru/x'),
+    старт: (s) => s.say(1, '/start'),
+  };
+  for (const [how, act] of Object.entries(finish)) {
+    const s = setup();
+    s.profiles[1] = { first_name: 'Аня' };
+    await s.say(1, 'ёлка');
+    await s.say(1, 'книга');
+    await s.say(1, 'не ссылка');
+    const step2 = s.state.step2[1];
+    assert.equal(step2.length, 2, how);
+    await act(s);
+    assert.match(s.last(1).text, /Готово, Аня, ты в игре/, how);
+    const done = s.calls.findIndex((c) => /Готово, Аня/.test(c.text ?? ''));
+    const deleted = s.calls.filter((c, i) => c.method === 'deleteMessage' && i > done);
+    assert.deepEqual(deleted.map((c) => [c.chat_id, c.message_id]), step2.map((m) => [1, m]), how);
+    assert.deepEqual(s.state.step2, {}, how);
+  }
+});
+
+test('если «Готово» не дошло, «Шаг 2 из 2» остаётся', async () => {
+  const s = setup();
+  s.profiles[1] = { first_name: 'Аня' };
+  await s.say(1, 'ёлка');
+  await s.say(1, 'книга');
+  s.blocked.add(1);
+  await assert.rejects(s.press(1, 'keep'));
+  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage').length, 0);
+  assert.equal(s.state.step2[1].length, 1);
 });
 
 test('«Записываю тебя как …» выделено жирным у участника и у админа', async () => {
