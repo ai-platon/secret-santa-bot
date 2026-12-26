@@ -62,7 +62,7 @@ async function world(t) {
       w.say(id, 'Ёлка');
       w.say(id, `подарок-${id}`);
     }
-    await w.until('все записались', () => w.to(3, /ты в игре/).length === 1);
+    await w.until('все записались', () => w.to(3, /Шаг 2 из 2/).length === 1);
   };
   t.after(() => {
     for (const b of w.bots) b.kill('SIGKILL');
@@ -94,14 +94,14 @@ describe('процесс бота', { concurrency: true }, () => {
 
     w.say(9, 'босс');
     w.say(9, 'чай');
-    await tap(9, 'Без ссылки');
+    await tap(9, 'Пропустить');
     w.say(1, 'Ёлка');
     w.say(1, 'подарок-1');
-    await w.until('предложение WishDeck', () => w.to(1, /Есть вишлист/).length === 1);
-    const buttons = w.to(1, /Есть вишлист/)[0].reply_markup.inline_keyboard.flat();
+    await w.until('предложение WishDeck', () => w.to(1, /Шаг 2 из 2/).length === 1);
+    const buttons = w.to(1, /Шаг 2 из 2/)[0].reply_markup.inline_keyboard.flat();
     assert.equal(buttons.find((b) => b.url)?.url, 'https://www.wishdeck.com/ru');
     w.say(1, 'Вот: https://www.wishdeck.com/anya');
-    await w.until('ссылка сохранена', () => w.to(1, /Ссылку сохранил[^]*wishdeck\.com\/anya/).length === 1);
+    await w.until('ссылка сохранена', () => w.to(1, /ты в игре[^]*wishdeck\.com\/anya/).length === 1);
 
     bot.kill('SIGKILL');
     await once(bot, 'exit');
@@ -110,7 +110,7 @@ describe('процесс бота', { concurrency: true }, () => {
     await tap(2, 'Изменить имя');
     w.say(2, 'Борис');
     w.say(2, 'подарок-2');
-    await tap(2, 'Без ссылки');
+    await tap(2, 'Пропустить');
     w.say(3, 'Ёлка');
     w.say(3, 'https://ozon.ru/t/vera');
     w.say(4, 'Ёлка');

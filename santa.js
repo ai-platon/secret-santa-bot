@@ -16,7 +16,7 @@ const CONFETTI = '5046509860389126442'; // эффект 🎉 на весь эк�
 export const emptyState = () => ({
   admins: [],
   panels: {}, // { [id админа]: id сообщения с панелью }
-  awaiting: {}, // { [id]: 'name' | 'wish' | 'link' } — чего ждём от человека
+  awaiting: {}, // { [id]: 'name' | 'wish' | 'link' | 'firstLink' } — чего ждём; firstLink — второй шаг записи
   drafts: {}, // { [id]: имя } — назвались, но ещё не написали пожелание, поэтому не в игре
   players: [], // { id, name, wish, link }, заполнено хотя бы одно из wish и link
   draw: null, // { [id дарителя]: id получателя }
@@ -151,8 +151,8 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     if (old) await api('deleteMessage', { chat_id: id, message_id: old }).catch(() => {});
   }
 
-  async function tellAdmins(headline) {
-    for (const id of state.admins) await sendPanel(id, headline).catch(() => {});
+  async function tellAdmins(headline, except) {
+    for (const id of state.admins) if (id !== except) await sendPanel(id, headline).catch(() => {});
   }
 
   // Экран мог не измениться или уже удалён: это не повод ронять обработку.
@@ -161,16 +161,21 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
 
   // --- экраны участника ---
 
-  const sendCard = (p, headline) =>
-    send(
+  async function sendCard(p, headline) {
+    await send(
       p.id,
-      `${headline}\n\n🎄 Имя: ${p.name}\n💭 Пожелание: ${p.wish || 'смотри вишлист'}\n🔗 Вишлист: ${p.link || 'нет ссылки'}\n\nУже в игре: ${people(state.players.length)}. Когда начнётся жеребьёвка, я напишу, кому ты даришь подарок 🤫`,
+      `${headline}\n\n🎄 Имя: ${p.name}\n💭 Пожелание: ${p.wish || 'смотри вишлист'}\n🔗 Вишлист: ${p.link || 'нет ссылки'}\n\nВсего в игре: ${people(state.players.length)}. Когда начнётся жеребьёвка, я напишу, кому ты даришь подарок 🤫`,
       keyboard(
         button('✏️ Изменить имя', 'name'),
         button('💭 Изменить пожелание', 'wish'),
         button(p.link ? '🔗 Изменить ссылку' : '🔗 Добавить ссылку на вишлист', 'link'),
       ),
     );
+    // Админ, который записался, но панели ещё не видел (даже если вместо второго шага менял имя).
+    if (isAdmin(p.id) && !state.panels[p.id]) {
+      await sendPanel(p.id, '👑 А это твоя панель, открыть её снова: /admin\nО новых участниках я буду писать. Чужие пары и пожелания не покажу: ты играешь наравне со всеми 🤫');
+    }
+  }
 
   const askName = (id, text) => {
     setAwaiting(id, 'name');
@@ -178,23 +183,43 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     return send(id, text, current ? keyboard(button(`Оставить «${current}»`, 'keep')) : {});
   };
 
+  // Запись идёт в два шага: пожелание и (по желанию) ссылка. Поздравляем только в конце.
   const askWish = (id, headline = '') => {
     setAwaiting(id, 'wish');
+    if (player(id)) return send(id, `${headline}💭 Напиши новое пожелание одним сообщением:`, keyboard(button('Оставить как было', 'keep')));
     return send(
       id,
-      `${headline}💭 Что тебе подарить? Напиши одним сообщением: что любишь, что собираешь, чего точно не надо. Или пришли ссылку на вишлист.\n\nЭто увидит только твой Санта.`,
-      keyboard(player(id) ? button('Оставить как было', 'keep') : button('✏️ Изменить имя', 'name')),
+      `${headline}💭 Шаг 1 из 2. Что тебе подарить?\n\nНапиши одним сообщением: что любишь, что собираешь, чего точно не надо. Это увидит только твой Санта.`,
+      keyboard(button('✏️ Изменить имя', 'name')),
     );
   };
 
-  const askLink = (p, headline = '') => {
+  const wishDeckHint = '\n\nНет вишлиста? Его можно бесплатно собрать на WishDeck.';
+  const wishDeckButton = linkButton('✨ Создать вишлист на WishDeck', WISHDECK);
+
+  const askFirstLink = (id) => {
+    setAwaiting(id, 'firstLink');
+    return send(
+      id,
+      `👍 Записал!\n\n🔗 Шаг 2 из 2, необязательный. Пришли ссылку на вишлист или на конкретный подарок.${wishDeckHint}`,
+      keyboard(wishDeckButton, button('Пропустить', 'keep')),
+    );
+  };
+
+  const askLink = (p) => {
     setAwaiting(p.id, 'link');
     const rows = p.link
       ? [button('Оставить как было', 'keep'), ...(p.wish ? [button('🗑 Убрать ссылку', 'unlink')] : [])]
-      : [linkButton('✨ Создать вишлист на WishDeck', WISHDECK), button('Без ссылки', 'keep')];
-    const hint = p.link ? '' : '\n\nНет вишлиста? Собери его бесплатно на WishDeck и пришли сюда ссылку. Можно сделать это и позже, до жеребьёвки.';
-    return send(p.id, `${headline}🔗 Есть вишлист? Пришли ссылку на него или на конкретный подарок.${hint}`, keyboard(...rows));
+      : [wishDeckButton, button('Оставить без ссылки', 'keep')];
+    return send(p.id, `🔗 Пришли ссылку на вишлист или на конкретный подарок.${p.link ? '' : wishDeckHint}`, keyboard(...rows));
   };
+
+  async function finishSignUp(p) {
+    setAwaiting(p.id, null);
+    const hadPanel = state.panels[p.id];
+    await sendCard(p, `🎉 Готово, ${p.name}, ты в игре!`);
+    if (isAdmin(p.id) && hadPanel) await sendPanel(p.id); // в старой панели его ещё нет
+  }
 
   // --- результат жеребьёвки ---
 
@@ -258,11 +283,12 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     if (p && state.draw) return sendResult(p);
     if (state.draw) return isAdmin(id) ? sendPanel(id) : send(id, 'Жеребьёвка уже прошла, записаться нельзя 😔');
     if (p) {
+      if (state.awaiting[id] === 'firstLink') return finishSignUp(p);
       setAwaiting(id, null);
       return sendCard(p, 'Ты в игре!');
     }
     if (state.awaiting[id] === 'name') return send(id, '✍️ Напиши своё имя:');
-    if (state.awaiting[id] === 'wish') return askWish(id, `${state.drafts[id]}, остался один шаг!\n\n`);
+    if (state.awaiting[id] === 'wish') return askWish(id, `Продолжим, ${state.drafts[id]}!\n\n`);
     if (isAdmin(id)) return sendPanel(id);
     return send(id, '🎅 Хо-хо-хо! Это «Тайный Санта».\n\nКаждый дарит подарок одному человеку, а кто чей Санта, остаётся секретом.\n\n🔑 Введи пароль, чтобы войти в игру:');
   }
@@ -278,15 +304,16 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
 
   async function becomeAdmin(id, from) {
     state.admins.push(id);
-    const needsSignUp = !player(id) && !state.draw && !state.awaiting[id];
-    if (needsSignUp) state.awaiting[id] = 'name'; // чтобы на панели не было лишней кнопки «Записать себя»
     save();
-    await sendPanel(id, '👑 Привет, админ! Я буду писать о каждом новом участнике. Открыть панель: /admin\n\n🤫 Ты играешь наравне со всеми: чужие пары и пожелания я не покажу.');
-    if (needsSignUp) return signUp(id, from);
+    if (!player(id) && !state.draw && !state.awaiting[id]) {
+      return signUp(id, from, '👑 Привет, админ! Ты тоже играешь, поэтому сначала запишемся, а потом я открою панель.\n\n');
+    }
+    await sendPanel(id, '👑 Теперь ты админ! Открыть панель снова: /admin\nО новых участниках я буду писать. Чужие пары и пожелания не покажу: ты играешь наравне со всеми 🤫');
+    if (!player(id) && !state.draw) return onStart(id); // напоминаем, на чём остановилась запись
   }
 
   // Подставляем имя из профиля Telegram. Если оно не подходит, просим написать своё.
-  async function signUp(id, from) {
+  async function signUp(id, from, hello = '') {
     const first = clean(from?.first_name ?? '');
     const full = clean(`${first} ${from?.last_name ?? ''}`);
     // Если полный тёзка уже играет, одно имя без фамилии только запутает: пусть человек уточнит сам.
@@ -294,10 +321,10 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     const name = options.find((n) => /[\p{L}\p{N}]/u.test(n) && !nameProblem(id, n));
     if (!name) {
       const taken = full && isTaken(id, full) ? `Имя «${full}» из твоего профиля уже занято.\n\n` : '';
-      return askName(id, `${taken}✍️ Как тебя зовут? Напиши так, чтобы Санта точно тебя узнал:`);
+      return askName(id, `${hello}${taken}✍️ Как тебя зовут? Напиши так, чтобы Санта точно тебя узнал:`);
     }
     state.drafts[id] = name;
-    return askWish(id, `✍️ Имя взял из твоего профиля: ${name}. Его можно изменить кнопкой ниже.\n\n`);
+    return askWish(id, `${hello}✍️ Записываю тебя как «${name}», имя взял из твоего профиля.\n\n`);
   }
 
   function isTaken(id, name) {
@@ -327,7 +354,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       return sendCard(existing, '✅ Имя изменено!');
     }
     state.drafts[id] = name;
-    return askWish(id, `Приятно познакомиться, ${name}! Остался один шаг.\n\n`);
+    return askWish(id, `Приятно познакомиться, ${name}!\n\n`);
   }
 
   async function onWish(id, raw) {
@@ -348,18 +375,19 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     const p = { id, name: state.drafts[id], wish, link };
     state.players.push(p);
     delete state.drafts[id];
-    setAwaiting(id, null);
+    save();
     // Сначала сообщаем админам: сбой у участника не должен скрыть новичка.
-    await tellAdmins(`🎉 Новый участник: ${p.name}!`);
-    const headline = `🎉 ${p.name}, ты в игре!`;
-    return link || hasLink(wish) ? sendCard(p, headline) : askLink(p, `${headline}\n\n`);
+    await tellAdmins(`🎉 Новый участник: ${p.name}!`, id);
+    return link || hasLink(wish) ? finishSignUp(p) : askFirstLink(id);
   }
 
   async function onLink(id, raw) {
     const link = findLink(raw);
-    if (!link) return send(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, например: https://site.com/wishlist', keyboard(button('Без ссылки', 'keep')));
+    const first = state.awaiting[id] === 'firstLink';
+    if (!link) return send(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, например: https://site.com/wishlist', keyboard(button(first ? 'Пропустить' : 'Оставить как было', 'keep')));
     const p = player(id);
     p.link = link;
+    if (first) return finishSignUp(p);
     setAwaiting(id, null);
     return sendCard(p, '✅ Ссылку сохранил! Передам твоему Санте.');
   }
@@ -370,8 +398,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     const match = checkPassword(id, text, config.gamePassword, config.adminPassword);
     if (match === undefined) return send(id, '🙅 Неверный пароль. Попробуй ещё раз:');
     if (match === config.adminPassword) return becomeAdmin(id, from);
-    await send(id, '🔓 Пароль верный!');
-    return signUp(id, from);
+    return signUp(id, from, '🔓 Пароль верный!\n\n');
   }
 
   async function onMessage({ chat, from, text }) {
@@ -384,7 +411,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     if (command || state.draw) return onStart(id);
     if (state.awaiting[id] === 'name') return onName(id, text);
     if (state.awaiting[id] === 'wish') return onWish(id, text);
-    if (state.awaiting[id] === 'link') return onLink(id, text);
+    if (['link', 'firstLink'].includes(state.awaiting[id])) return onLink(id, text);
     if (player(id) || isAdmin(id)) return onStart(id);
     return onPassword(id, text, from);
   }
@@ -399,7 +426,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       if (!state.drafts[id] || !['name', 'keep'].includes(action)) return answer('Сначала войди в игру: /start');
       await answer();
       if (action === 'name') return askName(id, '✍️ Напиши новое имя:');
-      return state.awaiting[id] === 'name' ? askWish(id, `Хорошо, ${state.drafts[id]}! Остался один шаг.\n\n`) : undefined;
+      return state.awaiting[id] === 'name' ? askWish(id, `Хорошо, оставляем «${state.drafts[id]}».\n\n`) : undefined;
     }
     await answer();
     if (action === 'name') return askName(id, '✍️ Напиши новое имя:');
@@ -411,6 +438,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       setAwaiting(id, null);
       return sendCard(p, '🗑 Ссылку убрал.');
     }
+    if (state.awaiting[id] === 'firstLink') return finishSignUp(p);
     if (!state.awaiting[id]) return; // старая кнопка
     setAwaiting(id, null);
     return sendCard(p, '👌 Хорошо!');

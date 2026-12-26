@@ -38,7 +38,7 @@ function setup() {
     await say(id, 'ёлка');
     await say(id, name);
     await say(id, wish || 'сюрприз');
-    if (state.awaiting[id] === 'link') await press(id, 'keep');
+    if (state.awaiting[id] === 'firstLink') await press(id, 'keep');
   };
   const joinAll = async (list = TRIO) => {
     for (const [id, name, wish] of list) await join(id, name, wish);
@@ -110,7 +110,7 @@ test('админ узнаёт о каждом новичке, старая па�
   await s.admin();
   await s.join(1, 'Аня');
   assert.match(s.last(ADMIN).text, /Новый участник: Аня/);
-  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage').length, 2);
+  assert.equal(s.calls.filter((c) => c.method === 'deleteMessage').length, 1);
 });
 
 test('если состав изменился после вопроса, просим проверить ещё раз', async () => {
@@ -188,11 +188,11 @@ test('имя подставляется из профиля и меняется 
   const s = setup();
   s.profiles[1] = { first_name: 'Аня', last_name: 'Петрова' };
   await s.say(1, 'ёлка');
-  assert.match(s.last(1).text, /из твоего профиля: Аня Петрова[^]*Что тебе подарить/);
+  assert.match(s.last(1).text, /«Аня Петрова», имя взял из твоего профиля[^]*Что тебе подарить/);
   await s.press(1, 'name');
   assert.ok(hasButton(s.last(1), 'keep'));
   await s.press(1, 'keep');
-  assert.match(s.last(1).text, /Хорошо, Аня Петрова/);
+  assert.match(s.last(1).text, /оставляем «Аня Петрова»/);
   await s.press(1, 'name');
   await s.say(1, 'Анюта');
   await s.say(1, 'книга');
@@ -234,6 +234,38 @@ test('админу имя тоже подставляется', async () => {
   assert.equal(s.state.drafts[ADMIN], 'Главный');
 });
 
+test('порядок сообщений при записи: два шага и поздравление один раз в конце', async () => {
+  const dialog = async (id, password) => {
+    const s = setup();
+    s.profiles[id] = { first_name: 'Аня' };
+    for (const text of ['/start', password, 'книга', 'https://a.ru/x']) await s.say(id, text);
+    return s.inbox(id).map((m) => m.text);
+  };
+  const matches = (texts, expected) => {
+    assert.equal(texts.length, expected.length, texts.join('\n---\n'));
+    expected.forEach((re, i) => assert.match(texts[i], re));
+  };
+  const steps = [/Введи пароль/, /Шаг 1 из 2/, /Шаг 2 из 2/, /Готово, Аня, ты в игре/];
+  matches(await dialog(1, 'ёлка'), steps);
+  // Админ проходит то же самое и только потом видит панель, без новости о самом себе.
+  const admin = await dialog(ADMIN, 'босс');
+  matches(admin, [...steps, /твоя панель[^]*В игре: 1 человек/]);
+  assert.ok(!admin.some((text) => text.includes('Новый участник')));
+});
+
+test('админ увидит панель, даже если на втором шаге займётся именем', async () => {
+  const s = setup();
+  s.profiles[ADMIN] = { first_name: 'Оля' };
+  await s.say(ADMIN, 'босс');
+  await s.say(ADMIN, 'книга');
+  await s.press(ADMIN, 'name');
+  await s.say(ADMIN, 'Ольга');
+  assert.match(s.last(ADMIN).text, /твоя панель[^]*Ольга/);
+  await s.press(ADMIN, 'link');
+  await s.say(ADMIN, 'https://a.ru/x');
+  assert.match(s.last(ADMIN).text, /Ссылку сохранил/, 'второй раз панель сама не приходит');
+});
+
 test('без пожелания в игру не попасть', async () => {
   const s = setup();
   await s.admin();
@@ -247,7 +279,10 @@ test('без пожелания в игру не попасть', async () => {
   await s.say(1, 'книга');
   assert.equal(s.state.players.length, 2);
   assert.match(s.last(ADMIN).text, /Новый участник: Аня/);
-  assert.match(s.last(1).text, /ты в игре[^]*Есть вишлист/);
+  assert.match(s.last(1).text, /Шаг 2 из 2/);
+  assert.ok(!s.inbox(1).some((m) => m.text.includes('ты в игре')), 'поздравляем только в конце');
+  await s.press(1, 'keep');
+  assert.match(s.last(1).text, /Готово, Аня, ты в игре/);
 });
 
 test('ссылка на вишлист: добавить, изменить, убрать', async () => {
