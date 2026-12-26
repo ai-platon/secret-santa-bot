@@ -1,0 +1,487 @@
+// Вся логика игры. Про сеть и файлы не знает: api и save передаются снаружи.
+import { randomInt } from 'node:crypto';
+import { findLink, hasLink, onlyLink } from './links.js';
+
+// Втроём каждый вычислит все пары, зная только свою. Вчетвером уже нет.
+export const MIN_PLAYERS = 4;
+const MAX_NAME = 40;
+const MAX_WISH = 500;
+const MAX_ATTEMPTS = 5;
+const LOCK_MS = 10 * 60 * 1000;
+const MAX_LIST = 3000; // Telegram не принимает сообщения длиннее 4096 символов
+const KICK_PAGE = 50; // и больше 100 кнопок
+const CONFETTI = '5046509860389126442'; // эффект 🎉 на весь экран
+
+export const emptyState = () => ({
+  admins: [],
+  panels: {}, // { [id админа]: id сообщения с панелью }
+  awaiting: {}, // { [id]: 'name' | 'wish' | 'link' } — чего ждём от человека
+  drafts: {}, // { [id]: имя } — назвались, но ещё не написали пожелание, поэтому не в игре
+  players: [], // { id, name, wish, link }, заполнено хотя бы одно из wish и link
+  draw: null, // { [id дарителя]: id получателя }
+  delivered: [],
+});
+
+// Мешаем, пока хоть кто-то попадает сам на себя. Так все допустимые расклады
+// равновероятны, и по своей паре нельзя ничего точно узнать о чужих.
+export function makeDraw(ids) {
+  if (ids.length < MIN_PLAYERS) throw new Error('Слишком мало участников');
+  const a = [...ids];
+  do {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = randomInt(i + 1);
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+  } while (a.some((id, i) => id === ids[i]));
+  return Object.fromEntries(ids.map((id, i) => [id, a[i]]));
+}
+
+export function people(n) {
+  const few = n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
+  return `${n} ${few ? 'человека' : 'человек'}`;
+}
+
+const normalize = (s) => s.trim().toLowerCase();
+const clean = (s) => s.replace(/[\p{Cc}\s]+/gu, ' ').trim();
+const button = (text, data) => [{ text, callback_data: data }];
+
+// Сколько поместится, остальное считаем: «…и ещё 12».
+function fit(items, separator) {
+  let text = '';
+  for (const [i, item] of items.entries()) {
+    const next = text + (i ? separator : '') + item;
+    if (next.length > MAX_LIST) return `${text}${separator}…и ещё ${items.length - i}`;
+    text = next;
+  }
+  return text;
+}
+
+const keyboard = (...rows) => ({ reply_markup: { inline_keyboard: rows } });
+
+export function createSanta({ config, state, api, save, now = Date.now }) {
+  const attempts = new Map();
+
+  const player = (id) => state.players.find((p) => p.id === id);
+  const isAdmin = (id) => state.admins.includes(id);
+  const send = (id, text, extra = {}) => 
+    // Превью выключено: иначе картинка вишлиста выдала бы имя, спрятанное под спойлер.
+    api('sendMessage', { chat_id: id, text, link_preview_options: { is_disabled: true }, ...extra });
+
+  function setAwaiting(id, what) {
+    if (what) state.awaiting[id] = what;
+    else delete state.awaiting[id];
+    save();
+  }
+
+  // --- пароли ---
+
+  function lockedMinutes(id) {
+    const until = attempts.get(id)?.until ?? 0;
+    return until > now() ? Math.ceil((until - now()) / 60000) : 0;
+  }
+
+  // Возвращает подошедший пароль или undefined. Ошибки считаются вместе для обоих паролей.
+  function checkPassword(id, input, ...allowed) {
+    const match = allowed.find((password) => normalize(input) === normalize(password));
+    if (match !== undefined) {
+      attempts.delete(id);
+      return match;
+    }
+    const count = (attempts.get(id)?.count ?? 0) + 1;
+    attempts.set(id, count >= MAX_ATTEMPTS ? { count: 0, until: now() + LOCK_MS } : { count, until: 0 });
+    return undefined;
+  }
+
+  // --- экраны админа ---
+
+  function panelView(adminId) {
+    const n = state.players.length;
+    const lines = state.players.map((p, i) => {
+      const mark = state.draw ? (state.delivered.includes(p.id) ? ' ✅' : ' ⚠️ не доставлено') : '';
+      return `${i + 1}. ${p.name}${mark}`;
+    });
+    const list = fit(lines, '\n');
+
+    if (state.draw) {
+      const allDelivered = state.players.every((p) => state.delivered.includes(p.id));
+      return {
+        text: `🎄 Тайный Санта: жеребьёвка прошла\n\n${list}\n\n${allDelivered ? '🎉 Все узнали, кому дарят подарок!' : 'Сообщения дошли не всем.'}`,
+        ...keyboard(...(allDelivered ? [] : [button('📨 Отправить ещё раз', 'resend')])),
+      };
+    }
+
+    const rows = [];
+    if (n >= MIN_PLAYERS) rows.push(button(`🎲 Рассортировать (${n})`, 'sort'));
+    if (!player(adminId) && !state.awaiting[adminId]) rows.push(button('🙋 Записать себя', 'join'));
+    if (n) rows.push(button('➖ Убрать участника', 'kicklist'));
+    const hint =
+      n >= MIN_PLAYERS
+        ? 'Когда все запишутся, жми «Рассортировать».'
+        : `Кнопка «Рассортировать» появится, когда запишутся хотя бы ${MIN_PLAYERS} человека.`;
+    return { text: `🎄 Тайный Санта\nВ игре: ${people(n)}\n\n${list || 'Пока никого ☃️'}\n\n${hint}`, ...keyboard(...rows) };
+  }
+
+  function confirmView() {
+    const n = state.players.length;
+    const pending = Object.keys(state.awaiting).filter((id) => !player(Number(id))).length;
+    const warning = pending ? `\n\n✍️ Ещё записываются: ${pending}. Может, подождать?` : '';
+    return {
+      text: `🎲 Играем таким составом: ${people(n)}?\n\n${fit(state.players.map((p) => p.name), ', ')}${warning}\n\nПосле жеребьёвки записаться будет нельзя.`,
+      ...keyboard(button('🎅 Да, поехали!', `go:${n}`), button('← Назад', 'panel')),
+    };
+  }
+
+  function kickView(page) {
+    const start = page * KICK_PAGE;
+    const rows = state.players.slice(start, start + KICK_PAGE).map((p) => button(`❌ ${p.name}`, `kick:${p.id}`));
+    if (page > 0) rows.push(button('⬅️ Предыдущие', `kicklist:${page - 1}`));
+    if (start + KICK_PAGE < state.players.length) rows.push(button('➡️ Следующие', `kicklist:${page + 1}`));
+    return { text: 'Кого убрать из игры?', ...keyboard(...rows, button('← Назад', 'panel')) };
+  }
+
+  // Держим у админа одну свежую панель: старую удаляем, чтобы кнопки не копились.
+  async function sendPanel(id, headline = '') {
+    const view = panelView(id);
+    const old = state.panels[id];
+    const message = await send(id, headline ? `${headline}\n\n${view.text}` : view.text, { reply_markup: view.reply_markup });
+    state.panels[id] = message?.message_id;
+    save();
+    if (old) await api('deleteMessage', { chat_id: id, message_id: old }).catch(() => {});
+  }
+
+  async function tellAdmins(headline) {
+    for (const id of state.admins) await sendPanel(id, headline).catch(() => {});
+  }
+
+  // Экран мог не измениться или уже удалён: это не повод ронять обработку.
+  const show = (message, view) =>
+    api('editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...view }).catch(() => {});
+
+  // --- экраны участника ---
+
+  const sendCard = (p, headline) =>
+    send(
+      p.id,
+      `${headline}\n\n🎄 Имя: ${p.name}\n💭 Пожелание: ${p.wish || 'смотри вишлист'}\n🔗 Вишлист: ${p.link || 'нет ссылки'}\n\nУже в игре: ${people(state.players.length)}. Когда начнётся жеребьёвка, я напишу, кому ты даришь подарок 🤫`,
+      keyboard(
+        button('✏️ Изменить имя', 'name'),
+        button('💭 Изменить пожелание', 'wish'),
+        button(p.link ? '🔗 Изменить ссылку' : '🔗 Добавить ссылку на вишлист', 'link'),
+      ),
+    );
+
+  const askName = (id, text) => {
+    setAwaiting(id, 'name');
+    const current = player(id)?.name ?? state.drafts[id];
+    return send(id, text, current ? keyboard(button(`Оставить «${current}»`, 'keep')) : {});
+  };
+
+  const askWish = (id, headline = '') => {
+    setAwaiting(id, 'wish');
+    return send(
+      id,
+      `${headline}💭 Что тебе подарить? Напиши одним сообщением: что любишь, что собираешь, чего точно не надо. Или пришли ссылку на вишлист.\n\nЭто увидит только твой Санта.`,
+      keyboard(player(id) ? button('Оставить как было', 'keep') : button('✏️ Изменить имя', 'name')),
+    );
+  };
+
+  const askLink = (p, headline = '') => {
+    setAwaiting(p.id, 'link');
+    const rows = p.link
+      ? [button('Оставить как было', 'keep'), ...(p.wish ? [button('🗑 Убрать ссылку', 'unlink')] : [])]
+      : [button('Без ссылки', 'keep')];
+    return send(p.id, `${headline}🔗 Есть вишлист? Пришли ссылку на него или на конкретный подарок.`, keyboard(...rows));
+  };
+
+  // --- результат жеребьёвки ---
+
+  async function sendResult(p) {
+    const receiver = player(state.draw[p.id]);
+    let text = `🎅 Хо-хо-хо, ${p.name}!\n\nЖеребьёвка прошла, и ты Тайный Санта для…\n\n🎁 `;
+    const entities = [];
+    const spoiler = (s) => {
+      entities.push({ type: 'spoiler', offset: text.length, length: s.length });
+      text += s;
+    };
+    spoiler(receiver.name);
+    if (receiver.wish) {
+      text += '\n\n💭 Пожелание: ';
+      spoiler(receiver.wish);
+    }
+    if (receiver.link) {
+      text += '\n\n🔗 Вишлист: ';
+      entities.push({ type: 'text_link', offset: text.length, length: receiver.link.length, url: receiver.link });
+      spoiler(receiver.link);
+    }
+    text += '\n\nНажми на скрытый текст, чтобы его увидеть. И никому ни слова 🤫';
+
+    try {
+      await send(p.id, text, { entities, message_effect_id: CONFETTI });
+    } catch (e) {
+      // Салют — украшение: если Telegram его не принял, шлём без него.
+      if (e.code !== 400) throw e;
+      await send(p.id, text, { entities });
+    }
+    if (!state.delivered.includes(p.id)) {
+      state.delivered.push(p.id);
+      save();
+    }
+  }
+
+  async function deliver(adminId) {
+    const failed = [];
+    for (const p of state.players) {
+      if (state.delivered.includes(p.id)) continue;
+      try {
+        await sendResult(p);
+      } catch {
+        failed.push(p.name);
+      }
+    }
+    if (!failed.length) return;
+    await send(
+      adminId,
+      `⚠️ Не удалось написать: ${fit(failed, ', ')}.\nСкорее всего, бот у них заблокирован. Пусть разблокируют его и нажмут /start, тогда он покажет результат. Или нажми «Отправить ещё раз» на панели.`,
+    );
+  }
+
+  // --- сообщения ---
+
+  async function onStart(id) {
+    const p = player(id);
+    if (p && state.draw) return sendResult(p);
+    if (state.draw) return isAdmin(id) ? sendPanel(id) : send(id, 'Жеребьёвка уже прошла, записаться нельзя 😔');
+    if (p) {
+      setAwaiting(id, null);
+      return sendCard(p, 'Ты в игре!');
+    }
+    if (state.awaiting[id] === 'name') return send(id, '✍️ Напиши своё имя:');
+    if (state.awaiting[id] === 'wish') return askWish(id, `${state.drafts[id]}, остался один шаг!\n\n`);
+    if (isAdmin(id)) return sendPanel(id);
+    return send(id, '🎅 Хо-хо-хо! Это «Тайный Санта».\n\nКаждый дарит подарок одному человеку, а кто чей Санта, остаётся секретом.\n\n🔑 Введи пароль, чтобы войти в игру:');
+  }
+
+  async function onAdmin(id, arg, from) {
+    if (isAdmin(id)) return sendPanel(id);
+    const minutes = lockedMinutes(id);
+    if (minutes) return send(id, `Слишком много попыток. Попробуй через ${minutes} мин.`);
+    if (!arg) return send(id, 'Напиши так: /admin пароль');
+    if (!checkPassword(id, arg, config.adminPassword)) return send(id, 'Неверный пароль админа.');
+    return becomeAdmin(id, from);
+  }
+
+  async function becomeAdmin(id, from) {
+    state.admins.push(id);
+    const needsSignUp = !player(id) && !state.draw && !state.awaiting[id];
+    if (needsSignUp) state.awaiting[id] = 'name'; // чтобы на панели не было лишней кнопки «Записать себя»
+    save();
+    await sendPanel(id, '👑 Привет, админ! Я буду писать о каждом новом участнике. Открыть панель: /admin\n\n🤫 Ты играешь наравне со всеми: чужие пары и пожелания я не покажу.');
+    if (needsSignUp) return signUp(id, from);
+  }
+
+  // Подставляем имя из профиля Telegram. Если оно не подходит, просим написать своё.
+  async function signUp(id, from) {
+    const first = clean(from?.first_name ?? '');
+    const full = clean(`${first} ${from?.last_name ?? ''}`);
+    // Если полный тёзка уже играет, одно имя без фамилии только запутает: пусть человек уточнит сам.
+    const options = isTaken(id, full) ? [] : [full, first];
+    const name = options.find((n) => /[\p{L}\p{N}]/u.test(n) && !nameProblem(id, n));
+    if (!name) {
+      const taken = full && isTaken(id, full) ? `Имя «${full}» из твоего профиля уже занято.\n\n` : '';
+      return askName(id, `${taken}✍️ Как тебя зовут? Напиши так, чтобы Санта точно тебя узнал:`);
+    }
+    state.drafts[id] = name;
+    return askWish(id, `✍️ Имя взял из твоего профиля: ${name}. Его можно изменить кнопкой ниже.\n\n`);
+  }
+
+  function isTaken(id, name) {
+    const all = [...state.players.map((p) => [p.id, p.name]), ...Object.entries(state.drafts)];
+    return all.some(([other, n]) => Number(other) !== id && normalize(n) === normalize(name));
+  }
+
+  function nameProblem(id, name) {
+    const typed = normalize(name);
+    if (typed === normalize(config.gamePassword) || (isAdmin(id) && typed === normalize(config.adminPassword))) {
+      return 'Пароль уже принят 👍 Теперь напиши своё имя:';
+    }
+    if (!name || name.length > MAX_NAME) return `Имя должно быть не длиннее ${MAX_NAME} символов. Попробуй ещё раз:`;
+    if (isTaken(id, name)) return `Имя «${name}» уже занято. Добавь фамилию или прозвище, чтобы вас не перепутали:`;
+    return null;
+  }
+
+  async function onName(id, raw) {
+    const name = clean(raw);
+    const problem = nameProblem(id, name);
+    if (problem) return send(id, problem);
+
+    const existing = player(id);
+    if (existing) {
+      existing.name = name;
+      setAwaiting(id, null);
+      return sendCard(existing, '✅ Имя изменено!');
+    }
+    state.drafts[id] = name;
+    return askWish(id, `Приятно познакомиться, ${name}! Остался один шаг.\n\n`);
+  }
+
+  async function onWish(id, raw) {
+    const link = onlyLink(raw);
+    const wish = link ? '' : clean(raw);
+    if (!link && !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(wish)) return send(id, 'Напиши хотя бы пару слов, чтобы Санте было проще 🙏');
+    if (wish.length > MAX_WISH) return send(id, `Пожелание должно быть не длиннее ${MAX_WISH} символов. Попробуй короче:`);
+
+    const existing = player(id);
+    if (existing) {
+      if (link) existing.link = link;
+      else existing.wish = wish;
+      setAwaiting(id, null);
+      return sendCard(existing, '✅ Записал! Передам твоему Санте.');
+    }
+
+    // Пожелание обязательно, поэтому человек попадает в игру только здесь.
+    const p = { id, name: state.drafts[id], wish, link };
+    state.players.push(p);
+    delete state.drafts[id];
+    setAwaiting(id, null);
+    // Сначала сообщаем админам: сбой у участника не должен скрыть новичка.
+    await tellAdmins(`🎉 Новый участник: ${p.name}!`);
+    const headline = `🎉 ${p.name}, ты в игре!`;
+    return link || hasLink(wish) ? sendCard(p, headline) : askLink(p, `${headline}\n\n`);
+  }
+
+  async function onLink(id, raw) {
+    const link = findLink(raw);
+    if (!link) return send(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, например: https://site.com/wishlist', keyboard(button('Без ссылки', 'keep')));
+    const p = player(id);
+    p.link = link;
+    setAwaiting(id, null);
+    return sendCard(p, '✅ Ссылку сохранил! Передам твоему Санте.');
+  }
+
+  async function onPassword(id, text, from) {
+    const minutes = lockedMinutes(id);
+    if (minutes) return send(id, `Слишком много попыток. Попробуй через ${minutes} мин.`);
+    const match = checkPassword(id, text, config.gamePassword, config.adminPassword);
+    if (match === undefined) return send(id, '🙅 Неверный пароль. Попробуй ещё раз:');
+    if (match === config.adminPassword) return becomeAdmin(id, from);
+    await send(id, '🔓 Пароль верный!');
+    return signUp(id, from);
+  }
+
+  async function onMessage({ chat, from, text }) {
+    if (chat.type !== 'private') return;
+    const id = chat.id;
+    if (!text) return send(id, 'Я понимаю только текст 🙂');
+
+    const [, command, arg] = text.trim().match(/^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/) ?? [];
+    if (command === 'admin') return onAdmin(id, arg.trim(), from);
+    if (command || state.draw) return onStart(id);
+    if (state.awaiting[id] === 'name') return onName(id, text);
+    if (state.awaiting[id] === 'wish') return onWish(id, text);
+    if (state.awaiting[id] === 'link') return onLink(id, text);
+    if (player(id) || isAdmin(id)) return onStart(id);
+    return onPassword(id, text, from);
+  }
+
+  // --- кнопки ---
+
+  async function onPlayerButton(id, action, answer) {
+    const p = player(id);
+    if (state.draw && p) return answer('Жеребьёвка уже прошла, ничего изменить нельзя.');
+    if (!p) {
+      // Назвался, но ещё без пожелания: пока можно только поправить имя.
+      if (!state.drafts[id] || !['name', 'keep'].includes(action)) return answer('Сначала войди в игру: /start');
+      await answer();
+      if (action === 'name') return askName(id, '✍️ Напиши новое имя:');
+      return state.awaiting[id] === 'name' ? askWish(id, `Хорошо, ${state.drafts[id]}! Остался один шаг.\n\n`) : undefined;
+    }
+    await answer();
+    if (action === 'name') return askName(id, '✍️ Напиши новое имя:');
+    if (action === 'wish') return askWish(id);
+    if (action === 'link') return askLink(p);
+    if (action === 'unlink' && p.link) {
+      if (!p.wish) return askWish(id, 'Сначала напиши пожелание словами, чтобы Санта не остался без подсказки.\n\n');
+      p.link = null;
+      setAwaiting(id, null);
+      return sendCard(p, '🗑 Ссылку убрал.');
+    }
+    if (!state.awaiting[id]) return; // старая кнопка
+    setAwaiting(id, null);
+    return sendCard(p, '👌 Хорошо!');
+  }
+
+  async function onAdminButton(from, action, arg, message, answer) {
+    const { id } = from;
+    if (action === 'resend' && state.draw) {
+      await answer();
+      await deliver(id);
+      return show(message, panelView(id));
+    }
+    if (state.draw) {
+      if (action !== 'panel') await answer('Жеребьёвка уже проведена.');
+      else await answer();
+      return show(message, panelView(id));
+    }
+
+    if (action === 'join') {
+      await answer();
+      if (!player(id)) return signUp(id, from);
+    }
+    if (action === 'kicklist') {
+      await answer();
+      return show(message, kickView(Math.max(0, Number.parseInt(arg, 10) || 0)));
+    }
+    if (action === 'kick') {
+      const p = player(Number(arg));
+      await answer();
+      if (p) {
+        state.players = state.players.filter((x) => x !== p);
+        setAwaiting(p.id, null);
+        await send(p.id, 'Организатор убрал тебя из игры. Если это ошибка, напиши ему.').catch(() => {});
+      }
+      return show(message, panelView(id));
+    }
+    if ((action === 'sort' || action === 'go') && !player(id)) {
+      await answer('Сначала запиши себя: ты тоже играешь!');
+      return show(message, panelView(id));
+    }
+    if (action === 'sort' && state.players.length >= MIN_PLAYERS) {
+      await answer();
+      return show(message, confirmView());
+    }
+    if (action === 'go') {
+      const n = state.players.length;
+      if (n < MIN_PLAYERS || n !== Number(arg)) {
+        await answer('Состав изменился. Проверь список ещё раз.');
+        return show(message, panelView(id));
+      }
+      await answer();
+      // Сначала сохраняем: если бот упадёт посреди рассылки, пары не изменятся.
+      state.draw = makeDraw(state.players.map((p) => p.id));
+      state.awaiting = {};
+      state.drafts = {};
+      save();
+      await show(message, { text: '🥁 Трясу шапку с именами и рассылаю письма…' });
+      await deliver(id);
+      return show(message, panelView(id));
+    }
+    await answer();
+    return show(message, panelView(id));
+  }
+
+  async function onButton({ id: queryId, from, data = '', message }) {
+    const answer = (text) =>
+      api('answerCallbackQuery', { callback_query_id: queryId, ...(text && { text, show_alert: true }) }).catch(() => {});
+    if (!message) return answer();
+
+    const [action, arg] = data.split(':');
+    if (['name', 'wish', 'link', 'unlink', 'keep'].includes(action)) return onPlayerButton(from.id, action, answer);
+    if (!isAdmin(from.id)) return answer('Эта кнопка только для организатора.');
+    return onAdminButton(from, action, arg, message, answer);
+  }
+
+  return async function handleUpdate(update) {
+    if (update.message) return onMessage(update.message);
+    if (update.callback_query) return onButton(update.callback_query);
+  };
+}

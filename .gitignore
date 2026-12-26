@@ -1,0 +1,8 @@
+# secrets and game data
+*.env
+!config.example.env
+game.dat
+game.dat.tmp
+
+node_modules/
+.DS_Store

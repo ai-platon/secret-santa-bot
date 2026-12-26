@@ -1,0 +1,17 @@
+{
+  "name": "secret-santa-bot",
+  "version": "1.0.0",
+  "description": "Telegram bot for running a Secret Santa where even the organizer plays without spoilers",
+  "author": "ai-platon (https://github.com/ai-platon)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=config.env bot.js",
+    "demo": "node --env-file=config.env bot.js --demo",
+    "send-settings": "node --env-file=config.env send-settings.js",
+    "test": "node --test"
+  }
+}
