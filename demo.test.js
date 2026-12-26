@@ -86,6 +86,12 @@ test('роли доступны только админу, и сыграть з�
   assert.ok(!s.inbox(ME).some((m) => m.text.includes('секрет-гостя')));
 });
 
+test('участник, ставший админом, сразу видит меню ролей', async () => {
+  const s = setup();
+  for (const text of ['ёлка', 'чай', 'https://a.ru/me', '/admin босс']) await s.say(text);
+  assert.match(s.last().text, /За кого играть/);
+});
+
 test('пробу можно начать заново', async () => {
   const s = setup();
   await signUp(s);

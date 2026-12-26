@@ -72,7 +72,11 @@ export function createRoles({ state, api, createGame }) {
   return async function handleUpdate(update) {
     const { message, callback_query: query } = update;
     const chat = query ? query.from.id : message?.chat.id;
-    if (!isAdmin(chat)) return game(update);
+    if (!isAdmin(chat)) {
+      await game(update);
+      // Участник только что стал админом: сразу показываем, что можно менять роль.
+      return isAdmin(chat) && state.players.some((p) => p.id === chat) ? sendMenu(chat) : undefined;
+    }
 
     if (message && /^\/admin(@\w+)?$/.test(message.text?.trim() ?? '')) {
       acting.delete(chat);

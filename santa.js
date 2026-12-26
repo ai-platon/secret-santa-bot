@@ -386,7 +386,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   async function onLink(id, raw) {
     const link = findLink(raw);
     const first = state.awaiting[id] === 'firstLink';
-    if (!link) return send(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, например: https://site.com/wishlist', keyboard(button(first ? 'Пропустить' : 'Оставить как было', 'keep')));
+    if (!link) return send(id, 'Не похоже на ссылку 🤔 Скопируй её целиком, она начинается с https://', keyboard(button(first ? 'Пропустить' : 'Оставить как было', 'keep')));
     const p = player(id);
     p.link = link;
     if (first) return finishSignUp(p);
