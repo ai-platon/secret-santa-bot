@@ -11,6 +11,7 @@ Plain Node.js, no dependencies. The bot talks to players in Russian.
 - **Two passwords.** A shared one lets participants in, a separate one opens the admin panel. Five wrong attempts lock the user out for 10 minutes.
 - **No headcount needed.** Whoever signs up before the draw is in. The minimum is 4 players: with 3, everyone could work out all the pairs from their own.
 - **Quick sign-up.** The name is filled in from the Telegram profile and can be changed. A gift wish is required, and a wishlist link can be added or sent instead.
+- **WishDeck shortcut.** Players without a wishlist get a button to make one on [WishDeck](https://www.wishdeck.com). If someone sends a WishDeck link, their Santa gets a tip about reserving gifts in secret. Links to any other site work too.
 - **Fair draw.** Nobody gets themselves, and every valid arrangement is equally likely.
 - **No spoilers.** Each result arrives as a private message with the name hidden under a spoiler. The organizer only sees who is playing and who got their message.
 - **Survives failures.** Pairs are saved before messages go out, so a crash or a blocked chat never changes them. Undelivered messages can be resent.

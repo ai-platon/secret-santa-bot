@@ -1,6 +1,6 @@
 // Вся логика игры. Про сеть и файлы не знает: api и save передаются снаружи.
 import { randomInt } from 'node:crypto';
-import { findLink, hasLink, onlyLink } from './links.js';
+import { findLink, hasLink, isWishDeck, onlyLink } from './links.js';
 
 // Втроём каждый вычислит все пары, зная только свою. Вчетвером уже нет.
 export const MIN_PLAYERS = 4;
@@ -10,6 +10,7 @@ const MAX_ATTEMPTS = 5;
 const LOCK_MS = 10 * 60 * 1000;
 const MAX_LIST = 3000; // Telegram не принимает сообщения длиннее 4096 символов
 const KICK_PAGE = 50; // и больше 100 кнопок
+const WISHDECK = 'https://www.wishdeck.com/ru'; // бесплатный сервис вишлистов
 const CONFETTI = '5046509860389126442'; // эффект 🎉 на весь экран
 
 export const emptyState = () => ({
@@ -44,6 +45,7 @@ export function people(n) {
 const normalize = (s) => s.trim().toLowerCase();
 const clean = (s) => s.replace(/[\p{Cc}\s]+/gu, ' ').trim();
 const button = (text, data) => [{ text, callback_data: data }];
+const linkButton = (text, url) => [{ text, url }];
 
 // Сколько поместится, остальное считаем: «…и ещё 12».
 function fit(items, separator) {
@@ -189,8 +191,9 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     setAwaiting(p.id, 'link');
     const rows = p.link
       ? [button('Оставить как было', 'keep'), ...(p.wish ? [button('🗑 Убрать ссылку', 'unlink')] : [])]
-      : [button('Без ссылки', 'keep')];
-    return send(p.id, `${headline}🔗 Есть вишлист? Пришли ссылку на него или на конкретный подарок.`, keyboard(...rows));
+      : [linkButton('✨ Создать вишлист на WishDeck', WISHDECK), button('Без ссылки', 'keep')];
+    const hint = p.link ? '' : '\n\nНет вишлиста? Собери его бесплатно на WishDeck и пришли сюда ссылку. Можно сделать это и позже, до жеребьёвки.';
+    return send(p.id, `${headline}🔗 Есть вишлист? Пришли ссылку на него или на конкретный подарок.${hint}`, keyboard(...rows));
   };
 
   // --- результат жеребьёвки ---
@@ -212,6 +215,9 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
       text += '\n\n🔗 Вишлист: ';
       entities.push({ type: 'text_link', offset: text.length, length: receiver.link.length, url: receiver.link });
       spoiler(receiver.link);
+      if (isWishDeck(receiver.link)) {
+        text += '\n💡 На WishDeck подарок можно тайно забронировать: другие увидят, что он занят, а получатель не узнает, кто его выбрал.';
+      }
     }
     text += '\n\nНажми на скрытый текст, чтобы его увидеть. И никому ни слова 🤫';
 

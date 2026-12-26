@@ -76,6 +76,67 @@ async function world(t) {
 const RESULT = /Хо-хо-хо, .*[^]*Тайный Санта для/;
 
 describe('процесс бота', { concurrency: true }, () => {
+  test('полная игра: посторонний, участники с WishDeck и без, уборка лишнего, перезапуск, жеребьёвка', async (t) => {
+    const w = await world(t);
+    const bot = w.start();
+    // Жмём только те кнопки, которые человек видит в последнем сообщении с такой надписью.
+    const tap = async (id, label) => {
+      const find = () => w.sent.filter((m) => m.chat_id === id).flatMap((m) => m.reply_markup?.inline_keyboard.flat() ?? []).findLast((b) => b.text.includes(label));
+      await w.until(`кнопка «${label}» у ${id}`, find);
+      assert.ok(find().callback_data, `«${label}» — ссылка, а не кнопка бота`);
+      w.press(id, find().callback_data);
+    };
+
+    for (const data of ['sort', 'go:4', 'kick:1', 'join', 'link']) w.press(66, data);
+    for (let i = 0; i < 5; i++) w.say(66, `угадай${i}`);
+    w.say(66, 'Ёлка');
+    await w.until('блокировка', () => w.to(66, /Слишком много попыток/).length === 1);
+
+    w.say(9, 'босс');
+    w.say(9, 'чай');
+    await tap(9, 'Без ссылки');
+    w.say(1, 'Ёлка');
+    w.say(1, 'подарок-1');
+    await w.until('предложение WishDeck', () => w.to(1, /Есть вишлист/).length === 1);
+    const buttons = w.to(1, /Есть вишлист/)[0].reply_markup.inline_keyboard.flat();
+    assert.equal(buttons.find((b) => b.url)?.url, 'https://www.wishdeck.com/ru');
+    w.say(1, 'Вот: https://www.wishdeck.com/anya');
+    await w.until('ссылка сохранена', () => w.to(1, /Ссылку сохранил[^]*wishdeck\.com\/anya/).length === 1);
+
+    bot.kill('SIGKILL');
+    await once(bot, 'exit');
+    w.start();
+    w.say(2, 'Ёлка');
+    await tap(2, 'Изменить имя');
+    w.say(2, 'Борис');
+    w.say(2, 'подарок-2');
+    await tap(2, 'Без ссылки');
+    w.say(3, 'Ёлка');
+    w.say(3, 'https://ozon.ru/t/vera');
+    w.say(4, 'Ёлка');
+    w.say(4, 'Лишний');
+    w.say(4, 'подарок-4');
+    await w.until('пятый в игре', () => w.to(9, /Новый участник: Лишний/).length === 1);
+    w.press(9, 'kick:4');
+    await w.until('лишний убран', () => w.to(4, /убрал тебя/).length === 1);
+
+    w.press(9, 'go:4');
+    const players = [9, 1, 2, 3];
+    await w.until('результат у всех', () => players.every((id) => w.to(id, RESULT).length === 1));
+    assert.equal(w.to(4, RESULT).length + w.to(66, RESULT).length, 0);
+    const own = { Хозяин: 'чай', Аня: 'https://www.wishdeck.com/anya', Борис: 'подарок-2', Вера: 'https://ozon.ru/t/vera' };
+    const names = { 9: 'Хозяин', 1: 'Аня', 2: 'Борис', 3: 'Вера' };
+    const receivers = players.map((id) => {
+      const { text } = w.to(id, RESULT)[0];
+      const receiver = text.match(/🎁 (.+)/)[1];
+      assert.notEqual(receiver, names[id]);
+      for (const [name, wish] of Object.entries(own)) assert.equal(text.includes(wish), name === receiver, `${names[id]} → ${name}`);
+      assert.equal(text.includes('тайно забронировать'), receiver === 'Аня');
+      return receiver;
+    });
+    assert.equal(new Set(receivers).size, 4);
+  });
+
   test('сервер падает посреди рассылки: пары не меняются, сообщения получают все', async (t) => {
     const w = await world(t);
     const bot = w.start();

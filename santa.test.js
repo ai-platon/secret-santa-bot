@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { test } from 'node:test';
 import { createSanta, emptyState, makeDraw, people } from './santa.js';
-import { findLink, onlyLink } from './links.js';
+import { findLink, isWishDeck, onlyLink } from './links.js';
 import { createStore } from './store.js';
 
 const ADMIN = 100;
@@ -298,7 +298,40 @@ test('ссылка доходит до Санты: под спойлером, к
   }
 });
 
+test('кнопка WishDeck есть, пока нет ссылки, и вести дальше она не мешает', async () => {
+  const s = setup();
+  const wishDeck = (m) => m.reply_markup.inline_keyboard.flat().find((b) => b.url)?.url;
+  await s.say(1, 'ёлка');
+  await s.say(1, 'Аня');
+  await s.say(1, 'книга');
+  assert.equal(wishDeck(s.last(1)), 'https://www.wishdeck.com/ru');
+  assert.ok(hasButton(s.last(1), 'keep'));
+  await s.press(1, 'keep');
+  await s.press(1, 'link'); // собрал вишлист и вернулся позже
+  assert.ok(wishDeck(s.last(1)));
+  await s.say(1, 'wishdeck.com/anya');
+  assert.equal(s.state.players[0].link, 'https://wishdeck.com/anya');
+  await s.press(1, 'link');
+  assert.equal(wishDeck(s.last(1)), undefined);
+});
+
+test('подсказка про бронь приходит только к вишлистам WishDeck', async () => {
+  const s = setup();
+  await s.say(ADMIN, 'босс');
+  await s.say(ADMIN, 'Админ');
+  await s.say(ADMIN, 'https://ozon.ru/t/admin');
+  for (const [id, name] of TRIO) await s.join(id, name, `https://www.wishdeck.com/user${id}`);
+  await s.press(ADMIN, 'go:4');
+  for (const id of [ADMIN, 1, 2, 3]) {
+    const [m] = results(s, id);
+    assert.equal(m.text.includes('тайно забронировать'), s.state.draw[id] !== ADMIN);
+    assert.equal(spoilers(m).length, 2, 'имя и ссылка по-прежнему скрыты');
+  }
+});
+
 test('распознавание ссылок', () => {
+  for (const yes of ['https://www.wishdeck.com/anna', 'https://wishdeck.com/']) assert.ok(isWishDeck(yes));
+  for (const no of ['https://wishdeck.com.evil.ru/x', 'https://notwishdeck.com/x', 'https://a.ru/wishdeck.com', '']) assert.ok(!isWishDeck(no), no);
   assert.equal(findLink('https://a.ru/x?y=1#z'), 'https://a.ru/x?y=1#z');
   assert.equal(findLink('вот (https://a.ru/x)'), 'https://a.ru/x');
   assert.equal(findLink('ozon.ru/t/abc'), 'https://ozon.ru/t/abc');

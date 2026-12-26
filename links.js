@@ -16,5 +16,7 @@ export function findLink(text) {
   return /^[a-z\d-]+(\.[a-z\d-]+)+([/?#]\S*)?$/i.test(bare) ? toUrl(`https://${bare}`) : null;
 }
 
+export const isWishDeck = (link) => /^(www\.)?wishdeck\.com$/.test(URL.parse(link)?.hostname ?? '');
+
 // Всё сообщение — одна ссылка, без других слов.
 export const onlyLink = (text) => (/\s/.test(text.trim()) ? null : findLink(text));
