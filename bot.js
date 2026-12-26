@@ -96,9 +96,7 @@ const handleUpdate = DEMO ? createRoles({ state, api, createGame }) : createGame
 
 try {
   const me = await api('getMe');
-  const commands = [{ command: 'start', description: '🎄 Моя игра' }];
-  if (DEMO) commands.push({ command: 'admin', description: '🧪 Сменить роль' });
-  await api('setMyCommands', { commands });
+  await api('setMyCommands', { commands: [{ command: 'start', description: '🎄 Моя игра' }] });
   if (DEMO) console.log('🧪 ПРОБНЫЙ РЕЖИМ: игроки выдуманные, ничего не сохраняется.');
   console.log(`Бот запущен: https://t.me/${me.username}\nОстановить: Ctrl+C`);
   // Только числа: имена, пары и пожелания в журнал не попадают.

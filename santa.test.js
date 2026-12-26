@@ -283,6 +283,38 @@ test('бюджет виден при записи, в карточке и в р�
   }
 });
 
+test('/stats: числа и имена видит только админ, без пожеланий, ссылок и пар', async () => {
+  const s = setup();
+  await s.say(ADMIN, 'босс');
+  await s.say(ADMIN, 'Админ');
+  assert.match((await s.say(ADMIN, '/stats'), s.last(ADMIN).text), /Записались: 0 человек[^]*Ещё записываются: 1[^]*Пока никого/);
+  await s.say(ADMIN, 'секрет-чай');
+  for (const [id, name] of TRIO) await s.join(id, name, `секрет-${id} https://a.ru/${id}`);
+  await s.say(7, 'ёлка'); // вошёл, но ещё не записался
+  await s.say(ADMIN, '/stats');
+  const before = s.last(ADMIN);
+  assert.match(before.text, /Записались: 4 человека[^]*Ещё записываются: 1\n[^]*Жеребьёвки ещё не было/);
+  for (const name of ['Админ', ...TRIO.map(([, n]) => n)]) assert.ok(before.text.includes(name));
+
+  s.blocked.add(1);
+  await s.press(ADMIN, 'go:4');
+  await s.say(ADMIN, '/stats');
+  const after = s.last(ADMIN);
+  assert.match(after.text, /сообщение получили 3 из 4/);
+  assert.ok(!after.text.includes('записываются'));
+  for (const m of [before, after]) assert.doesNotMatch(m.text, /секрет|a\.ru/);
+
+  const count = s.inbox(2).length;
+  await s.say(2, '/stats');
+  assert.equal(s.inbox(2).length, count + 1);
+  assert.doesNotMatch(s.last(2).text, /Статистика/);
+  await s.say(66, '/stats');
+  assert.doesNotMatch(s.last(66).text, /Статистика|Админ/);
+
+  const menus = s.calls.filter((c) => c.method === 'setMyCommands');
+  assert.deepEqual(menus.map((c) => c.scope), [{ type: 'chat', chat_id: ADMIN }], 'команды админа видит в меню только он');
+});
+
 test('без пожелания в игру не попасть', async () => {
   const s = setup();
   await s.admin();

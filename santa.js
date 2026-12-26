@@ -44,6 +44,12 @@ export function people(n) {
 
 const normalize = (s) => s.trim().toLowerCase();
 const clean = (s) => s.replace(/[\p{Cc}\s]+/gu, ' ').trim();
+const ADMIN_COMMANDS = [
+  { command: 'start', description: '🎄 Моя игра' },
+  { command: 'admin', description: '👑 Панель админа' },
+  { command: 'stats', description: '📊 Кто записался' },
+];
+
 const button = (text, data) => [{ text, callback_data: data }];
 const linkButton = (text, url) => [{ text, url }];
 
@@ -187,10 +193,10 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   // Запись идёт в два шага: пожелание и (по желанию) ссылка. Поздравляем только в конце.
   const askWish = (id, headline = '') => {
     setAwaiting(id, 'wish');
-    if (player(id)) return send(id, `${headline}💭 Напиши новое пожелание одним сообщением:${budget && `\n\n${budget}`}`, keyboard(button('Оставить как было', 'keep')));
+    if (player(id)) return send(id, `${headline}💭 Напиши новое пожелание:${budget && `\n\n${budget}`}`, keyboard(button('Оставить как было', 'keep')));
     return send(
       id,
-      `${headline}💭 Шаг 1 из 2. Что тебе подарить?\n\nНапиши одним сообщением: что любишь, что собираешь, чего точно не надо. Это увидит только твой Санта.${budget && `\n\n${budget}`}`,
+      `${headline}💭 Шаг 1 из 2. Что тебе подарить?\n\nНапиши пару слов: что тебя порадует, а что лучше не дарить 🙂 Это увидит только твой Санта.${budget && `\n\n${budget}`}`,
       keyboard(button('✏️ Изменить имя', 'name')),
     );
   };
@@ -295,6 +301,20 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
     return send(id, '🎅 Хо-хо-хо! Это «Тайный Санта».\n\nКаждый дарит подарок одному человеку, а кто чей Санта, остаётся секретом.\n\n🔑 Введи пароль, чтобы войти в игру:');
   }
 
+  // Только числа и имена: пожелания, ссылки и пары админ видеть не должен.
+  function sendStats(id) {
+    const { players, awaiting, draw, delivered } = state;
+    const signingUp = Object.keys(awaiting).filter((key) => !player(Number(key))).length;
+    const received = players.filter((p) => delivered.includes(p.id)).length;
+    const names = fit(players.map((p, i) => `${i + 1}. ${p.name}`), '\n');
+    const lines = [
+      `✅ Записались: ${people(players.length)}`,
+      ...(draw ? [] : [`⏳ Ещё записываются: ${signingUp}`]),
+      draw ? `🎲 Жеребьёвка прошла, сообщение получили ${received} из ${players.length}` : '🎲 Жеребьёвки ещё не было',
+    ];
+    return send(id, `📊 Статистика\n\n${lines.join('\n')}\n\n${names || 'Пока никого ☃️'}`);
+  }
+
   async function onAdmin(id, arg, from) {
     if (isAdmin(id)) return sendPanel(id);
     const minutes = lockedMinutes(id);
@@ -307,6 +327,8 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
   async function becomeAdmin(id, from) {
     state.admins.push(id);
     save();
+    // Команды админа видны в меню только ему. Это удобство: без него всё тоже работает.
+    await api('setMyCommands', { commands: ADMIN_COMMANDS, scope: { type: 'chat', chat_id: id } }).catch(() => {});
     if (!player(id) && !state.draw && !state.awaiting[id]) {
       return signUp(id, from, '👑 Привет, админ! Ты тоже играешь, поэтому сначала запишемся, а потом я открою панель.\n\n');
     }
@@ -410,6 +432,7 @@ export function createSanta({ config, state, api, save, now = Date.now }) {
 
     const [, command, arg] = text.trim().match(/^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/) ?? [];
     if (command === 'admin') return onAdmin(id, arg.trim(), from);
+    if (command === 'stats' && isAdmin(id)) return sendStats(id);
     if (command || state.draw) return onStart(id);
     if (state.awaiting[id] === 'name') return onName(id, text);
     if (state.awaiting[id] === 'wish') return onWish(id, text);

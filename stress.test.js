@@ -30,6 +30,7 @@ function telegram() {
       if (p.text?.length > 200) fail(400, 'alert too long');
       return true;
     }
+    if (method === 'setMyCommands') return true;
     if (blocked.has(p.chat_id)) fail(403, 'blocked');
     if (method === 'deleteMessage') return true;
     if (!p.text?.trim() || p.text.length > 4096) fail(400, `text length ${p.text?.length}`);

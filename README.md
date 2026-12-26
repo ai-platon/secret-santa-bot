@@ -45,6 +45,7 @@ When at least four people have signed up, the admin panel shows the **🎲 Ра�
 | --- | --- | --- |
 | `/start` | everyone | Shows your card, or your match after the draw |
 | `/admin` | organizer | Opens the admin panel |
+| `/stats` | organizer | Shows how many people signed up, who they are and whether their messages arrived |
 | `/admin <password>` | participant | Makes a participant the organizer |
 
 ## Try it alone
